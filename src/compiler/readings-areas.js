@@ -65,19 +65,25 @@ const VIAL = [/^The\s+volatility of the vial\b.*\bhazardous fire at an area\s+wi
 const levelFits = (predicate, level) => (predicate ?? []).every((term) => (typeof term === "string" ? true : term?.lte ? level <= Number(term.lte[1]) : term?.gte ? level >= Number(term.gte[1]) : true));
 // (A rule's item:slug terms must name this item.)
 const slugFits = (predicate, slug) => (predicate ?? []).every((term) => typeof term !== "string" || !term.startsWith("item:slug:") || term === `item:slug:${slug}`);
-function vialCard([thrown, , lasts], _plan, { item, info, base }) {
+// (A grade rule: a description ItemAlteration for this item at its level, its text the hazardous terrain's damage.)
+const vialGrade = (item, level) => (rule) =>
+    rule?.key === "ItemAlteration" && rule.property === "description" && (!rule.itemType || rule.itemType === item?.type) && levelFits(rule.predicate, level) && slugFits(rule.predicate, item?.system?.slug) && /^The hazardous terrain deals @Damage\[/.test(String(rule.value?.[0]?.text ?? ""));
+function vialCard([thrown, , lasts], _plan, { item, info, base }, extra = []) {
     const level = Number(info?.level) || 0;
-    // (Alchemists+ 1.0.1 kept the rules on the vial; 1.0.3 moved them to the feat that grants it, Chemical Poliorcetica, where they alter the
-    // owner's versatile vials: the owner's, as live play passes them in ownerAlterations, src/compiler/permanent.js's callers.)
-    const rules = [...(item?.system?.rules ?? []), ...(item?.ownerAlterations ?? [])];
+    // (Alchemists+ 1.0.1 kept the grade rules on the vial; 1.0.3 moved them to the feat that grants it, Chemical Poliorcetica, where they
+    // alter the owner's versatile vials: the owner's, as live play passes them in ownerAlterations. The vial's own come first; an owner's
+    // count only when they name this item's slug, so another feat's description alterations (Quickened Casting's) never stand in.)
+    const fits = vialGrade(item, level);
+    const native = (item?.system?.rules ?? []).filter(fits);
+    const inherited = (item?.ownerAlterations ?? []).filter((rule) => fits(rule) && (rule.predicate ?? []).includes(`item:slug:${item?.system?.slug}`));
     // (At 18th both the 12th-to-18th and the 18th-and-up rules of 1.0.1 fit: the higher, its last.)
-    const rule = rules.filter((entry) => entry?.key === "ItemAlteration" && entry.property === "description" && levelFits(entry.predicate, level) && slugFits(entry.predicate, item?.system?.slug)).pop();
+    const rule = (native.length ? native : inherited).pop();
     const words = String(rule?.value?.[0]?.text ?? "");
     const damage = /@Damage\[(\d+)\[(\w+)\]\]/.exec(words);
     if (!damage) return null;
     const formula = `${damage[1]}[${damage[2]}]`;
     const areas = [{ type: "square", value: 5 }, ...[...words.matchAll(/@Template\[type:burst\|distance:(\d+)\]/g)].map((found) => ({ type: "burst", value: Number(found[1]) }))].sort((a, b) => (a.type === b.type ? a.value - b.value : a.type === "square" ? -1 : 1));
-    const zone = (area) => zoneCard(zoneOf({ area, centre: "placed", range: Number(thrown[1]), lasts: timeOf(lasts[1], lasts[2]), hazard: { formulas: [formula] }, damage: [{ when: "start", formulas: [formula] }], notes: [`Hazardous fire where the vial lands, in place of its usual effect: ${damage[1]} ${damage[2]} damage to a creature moving into it and to one starting its turn there.`] }));
+    const zone = (area) => zoneCard(zoneOf({ area, centre: "placed", range: Number(thrown[1]), lasts: timeOf(lasts[1], lasts[2]), hazard: { formulas: [formula] }, damage: [{ when: "start", formulas: [formula] }], notes: [`Hazardous fire where the vial lands, in place of its usual effect: ${damage[1]} ${damage[2]} damage to a creature moving into it and to one starting its turn there.`, ...extra] }));
     if (areas.length === 1) return zone(areas[0]);
     return waysCard(areas.map((area) => wayOf(area.type === "square" ? "One 5-foot square" : `A ${area.value}-foot burst`, zone(area), { base, info })));
 }
@@ -508,6 +514,13 @@ const READINGS = [
         own: true,
         sentences: VIAL,
         card: vialCard
+    },
+    // (Alchemists+ 1.0.3's bomber copy: the same vial, and it may be thrown as a bomb instead, its own Strike.)
+    {
+        names: ["Volatile Vial (Bomber)"],
+        own: true,
+        sentences: [...VIAL, /^As a bomber, you can also\s+throw this vial as a bomb\.$/, /^If you do, it deals\s+acid damage and acid\s+splash damage\b.*\.$/],
+        card: (found, plan, context) => vialCard(found, plan, context, ["Thrown as a bomb instead, it's an ordinary Strike with the vial: acid damage and acid splash damage, never cold, electricity or fire."])
     },
     {
         names: ["Boreal Mint (Lesser)", "Boreal Mint (Moderate)", "Boreal Mint (Greater)", "Boreal Mint (Major)"],

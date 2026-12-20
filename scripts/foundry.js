@@ -18,7 +18,8 @@ export const stateOf = (message) => message?.getFlag?.(MODULE_ID, FLAG) ?? null;
 // regain 2d6+7 Hit Points".)
 export const ownerOf = (actor) => (actor ? { ownerLevel: Number.isFinite(Number(actor.level)) ? Number(actor.level) : null, ownerAbilities: Object.fromEntries(Object.entries(actor.abilities ?? actor.system?.abilities ?? {}).map(([key, value]) => [key, Number(value?.mod)]).filter(([, mod]) => Number.isFinite(mod))), ownerFeats: (actor.itemTypes?.feat ?? []).map((feat) => feat.slug).filter(Boolean), ownerAlterations: ownerAlterations(actor) } : {});
 // (The owner's ItemAlterations of item descriptions, as a feat that grants an item keeps its grades: Alchemists+ Chemical Poliorcetica.)
-const ownerAlterations = (actor) => [...(actor.items ?? [])].flatMap((item) => (item.system?.rules ?? []).filter((rule) => rule?.key === "ItemAlteration" && rule.property === "description"));
+// (Only rules aimed at an item by its slug: another feat's description alterations, Quickened Casting's on spells, aren't an item's grades.)
+const ownerAlterations = (actor) => [...(actor.items ?? [])].flatMap((item) => (item.system?.rules ?? []).filter((rule) => rule?.key === "ItemAlteration" && rule.property === "description" && (rule.predicate ?? []).some((term) => typeof term === "string" && term.startsWith("item:slug:"))));
 
 export const entryOf = (token, actor) => ({ actorUuid: actor.uuid, tokenUuid: token?.document?.uuid ?? token?.uuid ?? null, name: token?.name ?? actor.name });
 

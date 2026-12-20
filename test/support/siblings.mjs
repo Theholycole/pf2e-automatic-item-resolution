@@ -10,3 +10,6 @@ export const spellRoot = ["pf2e-automatic-resolution", "pf2e-automatic-spell-res
 
 export const spellModule = (file) =>
     spellRoot ? import(new URL(file, spellRoot).href) : Promise.reject(new Error("the spell module's tree isn't next to this one (pf2e-automatic-resolution or pf2e-automatic-spell-resolution)"));
+
+// (An optional use: null only when the tree isn't there; a tree that's there but fails to load is an error, not an absence.)
+export const optionalSpellModule = (file) => (spellRoot ? import(new URL(file, spellRoot).href) : Promise.resolve(null));

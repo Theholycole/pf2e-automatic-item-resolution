@@ -15,8 +15,9 @@ import { bombCardHTML, createBombCard, splashRadiusOf } from "../src/live/bomb-c
 import { routeOf } from "../src/live/route.js";
 import { vehicleFor, vehicleLength, vehicleZone } from "../src/live/vehicle-aura.js";
 
-const PACKS = `${process.env.HOME}/.local/share/FoundryVTT/Data/systems/pf2e/packs`;
-const MODULES = `${process.env.HOME}/.local/share/FoundryVTT/Data/modules`;
+import { DATA, PACKS, MODULES, moduleVersion, needs, systemVersion } from "./support/foundry-data.mjs";
+import { ownerOf } from "../scripts/foundry.js";
+console.log(`# b5-areas: ${DATA} (PF2e ${systemVersion()}, Alchemists+ ${moduleVersion("pf2e-team-plus-alchemists") ?? "not installed"})`);
 const options = { spells: spellIndex(readDocuments(path.join(PACKS, "spells")).filter((doc) => doc.collection === "items")) };
 const packsOf = new Map();
 // A module's item by name (its item packs, not its Starfinder copies), or null when it isn't installed.
@@ -74,23 +75,23 @@ test("Boreal Mint (each grade): its Secondary Effect's cone save on the ways car
     }
 });
 
-test("Volatile Vial: hazardous fire placed within 20 feet for a minute, its damage on moving in and at a turn's start by the item's own level rules; from 12th its user picks the area on the ways card", () => {
+test("Volatile Vial (the installed Alchemists+): hazardous fire placed within 20 feet for a minute, its damage on moving in and at a turn's start by its level's grade; from 12th its user picks the area on the ways card", (t) => {
     const vial = thirdParty(ALCHEMISTS, "Volatile Vial");
-    if (!vial) return;
-    // (Alchemists+ 1.0.3 keeps the grades on the feat that grants the vial, Chemical Poliorcetica: its owner's, as live play passes them.)
-    const ownRules = (vial.system.rules ?? []).some((rule) => rule.key === "ItemAlteration");
-    const feat = ownRules ? null : thirdParty(ALCHEMISTS, "Chemical Poliorcetica");
-    assert.ok(ownRules || feat, "the grades are on the vial or on Chemical Poliorcetica");
-    const doc = ownRules ? vial : { ...vial, ownerAlterations: feat.system.rules.filter((rule) => rule.key === "ItemAlteration" && rule.property === "description") };
-    if (!ownRules) assert.equal(compileActivations(vial, options)[0].plan.noteOnly, true, "without its owner's grades, the vial is a note");
-    const [plan] = compileActivations(doc, options).map((entry) => entry.plan);
+    if (!needs(t, "Alchemists+ (Volatile Vial)", vial)) return;
+    // (1.0.1 keeps the grades on the vial; 1.0.3 on Chemical Poliorcetica, its owner's feat — through the real ownerOf, as live play.)
+    const feat = thirdParty(ALCHEMISTS, "Chemical Poliorcetica");
+    const owned = (level) => ({ ...vial, system: { ...vial.system, level: { value: level } }, ...ownerOf({ level, system: { abilities: {} }, itemTypes: { feat: [] }, items: feat ? [feat] : [] }) });
+    t.diagnostic(`Alchemists+ ${moduleVersion(ALCHEMISTS)}: grades on the ${(vial.system.rules ?? []).some((rule) => rule.key === "ItemAlteration") ? "vial" : "feat"}`);
+    const [plan] = compileActivations(owned(1), options).map((entry) => entry.plan);
     assert.ok(done(plan));
     assert.deepEqual([plan.builtin, plan.zone.area, plan.zone.centre, plan.zone.range, plan.zone.lasts.value, plan.zone.lasts.unit, plan.zone.hazard, plan.zone.damage], ["zone", { type: "square", value: 5 }, "placed", 20, 1, "minutes", { formulas: ["2[fire]"] }, [{ when: "start", formulas: ["2[fire]"] }]]);
-    const at = (level) => compileActivations({ ...doc, system: { ...doc.system, level: { value: level } } }, options)[0].plan;
+    const at = (level) => compileActivations(owned(level), options)[0].plan;
     assert.deepEqual(at(5).zone.hazard.formulas, ["4[fire]"]);
     const greater = at(12);
     assert.deepEqual([greater.builtin, greater.ways.map((way) => [way.name, way.plan.zone.area.type, way.plan.zone.area.value, way.plan.zone.hazard.formulas[0]])], ["ways", [["One 5-foot square", "square", 5, "8[fire]"], ["A 5-foot burst", "burst", 5, "8[fire]"]]]);
     assert.deepEqual(at(18).ways.map((way) => [way.name, way.plan.zone.hazard.formulas[0]]), [["One 5-foot square", "12[fire]"], ["A 5-foot burst", "12[fire]"], ["A 10-foot burst", "12[fire]"]]);
+    const bomber = thirdParty(ALCHEMISTS, "Volatile Vial (Bomber)");
+    if (bomber) assert.deepEqual(compileActivations({ ...owned(12), ...bomber, system: { ...bomber.system, level: { value: 12 } } }, options)[0].plan.ways.length, 2);
 });
 
 test("Expanding Foam (each grade): a burst of solid foam placed within 30 feet for good, the ability module's zone; its sections' numbers, the push out to its edge and the fires put out its lines", () => {
@@ -266,9 +267,3 @@ test("Sea Dragon Figurehead: Tempest Roar's zone round the ship, as far out as t
     assert.equal(vehicleZone(roar.zone, ship).centre, "self");
 });
 
-test("live play passes the owner's description ItemAlterations (Chemical Poliorcetica's vial grades) to the compiler", async () => {
-    const { ownerOf } = await import("../scripts/foundry.js");
-    const alteration = { key: "ItemAlteration", itemType: "weapon", mode: "add", predicate: ["item:slug:versatile-vial", { lte: ["item:level", 3] }], property: "description", value: [{ text: "The hazardous terrain deals @Damage[2[fire]] damage in a single 5-foot space." }] };
-    const actor = { level: 1, system: { abilities: {} }, itemTypes: { feat: [{ slug: "chemical-poliorcetica" }] }, items: [{ system: { rules: [{ key: "ActiveEffectLike" }, alteration, { key: "ItemAlteration", property: "traits" }] } }] };
-    assert.deepEqual(ownerOf(actor).ownerAlterations, [alteration]);
-});

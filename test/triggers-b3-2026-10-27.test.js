@@ -15,14 +15,14 @@ import { oneOff } from "../src/compiler/one-offs.js";
 import { breathes, planFor, sunlightVulnerable } from "../src/live/if-target.js";
 import { raisedResult, rerollText, triggeringRoll } from "../src/live/reroll-card.js";
 import { routeOf } from "../src/live/route.js";
-import { spellModule } from "./support/siblings.mjs";
+import { optionalSpellModule } from "./support/siblings.mjs";
 
 const MODULE_ID = "pf2e-automatic-item-resolution";
 const SOCKET = `module.${MODULE_ID}`;
 const PACKS = `${process.env.HOME}/.local/share/FoundryVTT/Data/systems/pf2e/packs`;
 const documents = (pack) => readDocuments(path.join(PACKS, pack)).filter((doc) => doc.collection === "items");
 const equipment = documents("equipment");
-const claims = await spellModule("src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
+const claims = await optionalSpellModule("src/compiler/item-claims.js").then((module) => module?.claims ?? null);
 const options = { spells: spellIndex(documents("spells")), ...(claims ? { claims } : {}) };
 const source = (name) => equipment.find((doc) => doc.name === name);
 const item = (name) => ({ ...source(name), ownerLevel: Number(source(name).system.level?.value) || 1 });

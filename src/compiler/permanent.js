@@ -174,8 +174,11 @@ const GLYPHS = { 1: "1", a: "1", 2: "2", d: "2", 3: "3", t: "3", r: "reaction", 
 // Azarketis — and the item spellshapes, Dragon's Breath runes, grimoires: options.claims, the spell module's, leaves them
 // to it; handlesItem's.)
 const SPELL_MODULE_TRAITS = ["staff", "wand", "spellheart"];
+// (A bomb whose Activate isn't its throw: Alchemists+ 1.0.3's Volatile Vial (Bomber), a bomb that can also leave hazardous fire — its
+// throw the bomb card's, its Activate read here.)
+const ACTIVATED_BOMBS = new Set(["Volatile Vial (Bomber)"]);
 export function handlesPermanent(item, options = {}) {
-    return PERMANENT_TYPES.has(item?.type) && !SPELL_MODULE_TRAITS.some((trait) => (item.system?.traits?.value ?? []).includes(trait)) && !(item.type === "weapon" && item.system?.group === "bomb")
+    return PERMANENT_TYPES.has(item?.type) && !SPELL_MODULE_TRAITS.some((trait) => (item.system?.traits?.value ?? []).includes(trait)) && !(item.type === "weapon" && item.system?.group === "bomb" && !ACTIVATED_BOMBS.has(item.name))
         && (/<strong>\s*Activat/i.test(String(item.system?.description?.value ?? "")) || isBareFigurine(item)) && spellModuleShare(item, options) !== "all";
 }
 
