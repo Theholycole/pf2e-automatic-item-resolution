@@ -239,3 +239,35 @@ test("refundSpend: capped at the maximum; a missing payer is a GM record", async
         assert.ok(said.at(-1).whisper && /isn't there to get back 1 Mythic Point/.test(said.at(-1).content));
     } finally { globalThis.ChatMessage.create = create; }
 });
+
+// (Batch 15, from Astra's veto.mjs: the card's uncertain record lost — the GMs' record of that very attempt holds the point, so Apply again
+// charges nothing more, and Nothing landed gives it back.)
+test("Chromatic Robe: a lost uncertain record — Apply again pays with the held point; Nothing landed refunds it", async () => {
+    const { activate } = await import("../scripts/activations.js");
+    const { applyMessage } = await import("../scripts/live.js");
+    for (const [start, choice, points, effects] of [[2, "again", 1, 1], [1, "again", 0, 1], [2, "none", 2, 0]]) {
+        const owner = foundry.makeActor({ id: `robe${start}${choice}`, name: "Owner", owners: ["player"] });
+        foundry.place(owner, 0, 0);
+        const item = foundry.giveItem(owner, source("Chromatic Robe"));
+        owner.system.resources.mythicPoints = { value: start, max: 3 };
+        const before = foundry.messages.length;
+        await activate(item.uuid, 0, "player");
+        await activate(item.uuid, 0, "player");
+        const card = foundry.messages.slice(before).find((message) => message.flags[MODULE_ID]?.card);
+        const outsider = foundry.makeActor({ id: `lurk${start}${choice}`, name: "Lurker", owners: [] });
+        foundry.place(outsider, 400, 0);
+        const write = card.update.bind(card);
+        const original = owner.createEmbeddedDocuments.bind(owner);
+        owner.createEmbeddedDocuments = async () => { await outsider.applyDamage({ damage: 1 }); throw new Error("no effect"); };
+        card.update = async (patch) => ("content" in patch || !Object.keys(patch).every((key) => key.endsWith(".applying")) ? card : write(patch));
+        await applyMessage(card.id, { resistType: 0 }).catch(() => null);
+        owner.createEmbeddedDocuments = original;
+        card.update = write;
+        const saved = globalThis.foundry;
+        globalThis.foundry = { ...(saved ?? {}), applications: { api: { DialogV2: { wait: async () => choice } } } };
+        try { await applyMessage(card.id, { resistType: 0 }).catch(() => null); }
+        finally { globalThis.foundry = saved; }
+        assert.equal(owner.system.resources.mythicPoints.value, points, `${start} ${choice}`);
+        assert.equal(owner.created.length, effects, `${start} ${choice}`);
+    }
+});

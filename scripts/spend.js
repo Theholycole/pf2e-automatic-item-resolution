@@ -105,8 +105,8 @@ export async function reserveSpend(actor, spend, itemName) {
     await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${had - amount} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
     return { amount, key, word };
 }
-// (Batch 14: no more than the resource's maximum; a payer gone, a write refused or no room — the GMs told what's owed. → true when all of it
-// is back.)
+// (Batch 14: no more than the resource's maximum; a payer gone, a write refused or no room — the GMs told what's owed. → true when it's
+// settled — all given back, or as much as the maximum holds —; false when some is still owed (no payer, a refused write).)
 export async function refundSpend(actor, points, itemName, payerName = null) {
     if (!points) return true;
     const gms = (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
