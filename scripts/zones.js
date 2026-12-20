@@ -86,11 +86,23 @@ async function startItemZoneNow({ plan: given, used, actor, token, userId = null
         // (A thrown item that's gone once its area lands, Volatile Vial's: one used up when the ability module says it placed a Region —
         // nothing when the placing was called off, or with an ability module that doesn't say.)
         if (plan.spendOnPlace && started?.regions?.length && used.data.uuid) {
-            const spent = await spendOne(used.data.uuid).catch((error) => (console.error(`${MODULE_ID} | used up`, error), false));
-            // (Not used up — gone meanwhile, or the write refused: its area goes too, so there's never a free one.)
+            const name = used.data.name.replace(/ \(.*\)$/, "");
+            const before = await stockOf(used.data.uuid);
+            let spent = await spendOne(used.data.uuid).catch((error) => (console.error(`${MODULE_ID} | used up`, error), false));
+            // (2026-12-20, Astra's batch-4 review: a write that landed and then threw used it up all the same — the stack decides.)
+            if (!spent) spent = before > 0 && (await stockOf(used.data.uuid)) === before - 1;
+            // (Not used up — gone meanwhile, or the write refused: its area goes too, so there's never a free one. One that won't go is named
+            // to the GM, and kept in the answer.)
             if (!spent) {
-                for (const region of started.regions) await region.delete?.().catch?.(() => null);
-                return { ...started, regions: [], refused: `${used.data.name.replace(/ \(.*\)$/, "")} couldn't be used up, so its area was removed` };
+                const left = [];
+                for (const region of started.regions) {
+                    await region.delete?.()?.catch?.(() => null);
+                    if (region.uuid && await fromUuid(region.uuid).catch(() => null)) left.push(region);
+                }
+                if (!left.length) return { ...started, regions: [], refused: `${name} couldn't be used up, so its area was removed` };
+                const names = left.map((region) => `"${region.name ?? name}"`).join(", ");
+                ui.notifications?.error?.(`${name} couldn't be used up, and its area couldn't be removed: delete ${names} on the Regions layer.`, { permanent: true });
+                return { ...started, regions: left, leftover: `${name} wasn't used up and its area couldn't be removed; delete ${names} on the Regions layer` };
             }
         }
         return started;

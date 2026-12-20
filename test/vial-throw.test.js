@@ -25,18 +25,24 @@ const { createWaysCard } = await import("../src/live/ways-card.js");
 
 function world(mode, { quantity = 1 } = {}) {
     const counts = { stock: quantity, regions: 0, picks: 0 };
-    const region = () => ({ uuid: `r${++counts.regions}`, delete: async () => { counts.regions--; } });
+    const live = new Set();
+    const region = () => {
+        const made = { uuid: `r${++counts.regions}`, name: "Volatile Vial", delete: async () => { if (mode === "bothVeto") throw new Error("vetoed"); counts.regions--; live.delete(made.uuid); } };
+        live.add(made.uuid);
+        return made;
+    };
+    const errors = [];
     const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async () => [region()] };
     const token = { parent: scene, id: "t", x: 200, y: 200, width: 1, height: 1 };
     const actor = { uuid: "Actor.A", name: "Alchemist", getActiveTokens: () => [token] };
-    const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto") counts.stock = 0; } };
+    const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = 0; if (mode === "late") throw new Error("after the delete"); } };
     Object.assign(globalThis, {
         CONST: { GRID_SNAPPING_MODES: { VERTEX: 1, CENTER: 2 } },
         canvas: { grid: { getSnappedPoint: (point) => point }, scene: mode === "offscene" ? { id: "other" } : scene, regions: { placeRegion: async (_data, options) => { counts.picks++; options.onMove?.({ shape: { move() {} }, position: { x: 247, y: 251 }, snap: true }); return mode === "cancel" && counts.picks === 1 ? null : region(); } } },
-        ChatMessage: { getSpeaker() {}, create: async (data) => data },
-        ui: { notifications: { info() {}, warn() {} } },
+        ChatMessage: { getSpeaker() {}, create: async (data) => { if (mode === "chat") throw new Error("no chat"); return data; } },
+        ui: { notifications: { info() {}, warn() {}, error: (text) => errors.push(text) } },
         game: { users: { filter: () => [] }, modules: { get: () => (mode === "missing" ? null : { api: { live: { startZone } } }) } },
-        fromUuid: async (uuid) => (uuid === actor.uuid ? actor : uuid === vial.uuid && counts.stock ? vial : null)
+        fromUuid: async (uuid) => (live.has(uuid) ? {} : uuid === actor.uuid ? actor : uuid === vial.uuid && counts.stock ? vial : null)
     });
     const zone = (type) => ({ name: type, plan: { builtin: "zone", spendOnPlace: true, zone: { centre: "placed", area: { type, value: 5 }, damage: [{ when: "start", formulas: ["8[fire]"] }], lasts: { value: 1, unit: "minutes" } } } });
     const card = () => {
@@ -44,7 +50,7 @@ function world(mode, { quantity = 1 } = {}) {
         return { getFlag: () => state, update: async (data) => (state = Object.values(data)[1]) };
     };
     const use = (message, choice) => applyWaysCard(message, { choice }, startItemZone);
-    return { counts, card, use };
+    return { counts, card, use, errors };
 }
 
 test("one vial, one area, used up", async () => {
@@ -110,4 +116,31 @@ test("no ability module: by hand, said so, nothing used up", async () => {
     await use(message, 1);
     assert.deepEqual(counts, { stock: 1, regions: 0, picks: 0 });
     assert.match(message.getFlag().results.at(-1), /by hand/);
+});
+
+// (2026-12-20, Astra's batch-4 review, from its zone.mjs: faults after the area is placed.)
+test("a use-up that lands and then throws: used up, the area kept", async () => {
+    const { counts, card, use } = world("late");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 0, regions: 1, picks: 1 });
+    assert.equal(message.getFlag().results.at(-1), "burst: placed.");
+});
+
+test("use-up and area removal both refused: the area left is named to the GM, nothing said removed", async () => {
+    const { counts, card, use, errors } = world("bothVeto");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 1, regions: 1, picks: 1 });
+    assert.match(message.getFlag().results.at(-1), /placed, but Volatile Vial wasn't used up and its area couldn't be removed; delete "Volatile Vial"/);
+    assert.equal(errors.length, 1);
+});
+
+test("the area's card fails to post: the area stays, the vial is used up, the GM told how to end it", async () => {
+    const { counts, card, use, errors } = world("chat");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 0, regions: 1, picks: 1 });
+    assert.match(message.getFlag().results.at(-1), /card couldn't be posted; end it by deleting its region/);
+    assert.match(errors[0], /Regions layer/);
 });

@@ -63,7 +63,9 @@ async function applyWaysCardNow(message, { choice = null } = {}, postCardFor) {
     // (A way that isn't one of the activation's uses, Tengu Feather Fan's cantrip: the use activating it counted given back.)
     if (way.refund && state.item.uuid) await refundWay(state.item.uuid, way.plan);
     // (Used once, a snare's crafted choice: closed; and one of so many uses, Hook Chain's, once they're spent.)
-    const said = way.plan.builtin !== "zone" ? "its card" : manual ? "to mark by hand (the GM was told; nothing used up)" : "placed";
+    // (Placed, with a problem the GM must settle: an area left after its item couldn't be used up, or no card to end it from.)
+    const said = way.plan.builtin !== "zone" ? "its card" : manual ? "to mark by hand (the GM was told; nothing used up)"
+        : result?.leftover ? `placed, but ${result.leftover}` : result?.chatError ? "placed, but its card couldn't be posted; end it by deleting its region on the Regions layer" : "placed";
     const after = { ...state, choice: index, results: [...state.results, `${way.name}: ${said}.`] };
     const next = waysSpent(after) ? { ...after, status: "applied" } : after;
     return message.update({ content: waysCardHTML(next, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: next });
