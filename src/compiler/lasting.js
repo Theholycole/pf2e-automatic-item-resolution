@@ -514,12 +514,14 @@ const READINGS = [
             const commanded = { label: "Commanded by the marionette", text: "Its first action on its next turn must carry out the command it was given (what the puppet mimed: dropping its weapon, running away, attacking an ally…); a command of more than 1 action goes only as far as 1 action takes it.", duration: { mode: "fixed", value: 1, unit: "rounds", expiry: "turn-end", anchor: "target-turn" } };
             const failed = () => ({ ...none(), noteEffects: [commanded] });
             const save = {
+                // (Bound to the one creature within its feet at the activation, through every Sustain — suite review 12-20.)
                 targeting: { target: "1 creature", range: `${envision[1]} feet`, area: null },
+                bind: { within: Number(envision[1]) },
                 resolution: { kind: "save", check: { roll: "save", statistic: "will", basic: false, against: { dc: "fixed", value: Number(command[1]) } }, sharedDamage: null, outcomes: { criticalSuccess: none(), success: none(), failure: failed(), criticalFailure: failed() } }
             };
             return {
                 ...save,
-                again: { plan: { ...base, automation: { level: "automatic" }, trigger: { event: "use" }, ...save, item: info }, later: true, repeat: true, time: timeOf(sustain[1], sustain[2]), when: "{user} Sustains the activation to give the creature another command" },
+                again: { plan: { ...base, automation: { level: "automatic" }, trigger: { event: "use" }, ...save, item: info }, later: true, repeat: true, time: timeOf(sustain[1], sustain[2]), when: "{user} Sustains the activation to give the creature another command", gate: "gm-failed" },
                 notes: ["A success ends it: no more Sustains.", "Sustaining while the creature still has a command does nothing: one command a turn at most."]
             };
         }

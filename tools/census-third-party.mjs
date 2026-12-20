@@ -7,6 +7,7 @@
 //
 // Usage: node tools/census-third-party.mjs [modulesDirectory]
 
+import { spellCheckout, spellImport } from "./spell-checkout.mjs";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -37,10 +38,10 @@ const spellEffects = spellEffectIndex(readDocuments(path.join(pf2ePacks, "spell-
 const itemEffects = equipmentEffectIndex(readDocuments(path.join(pf2ePacks, "equipment-effects")).filter((doc) => doc.collection === "items"));
 const spells = spellIndex(readDocuments(path.join(pf2ePacks, "spells")).filter((doc) => doc.collection === "items"));
 const basicActions = compileBasicActions(readDocuments(path.join(pf2ePacks, "actions")).filter((doc) => doc.collection === "items" && BASIC_ACTIONS.includes(doc.system?.slug)));
-// (Suite review 12-20: the spell module by its folder name here, else its older one.)
-const claims = await import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js").catch(() => import("../../pf2e-automatic-resolution/src/compiler/item-claims.js")).then((module) => module.claims).catch(() => null);
+// (The spell module's one checkout beside this one, or none: tools/spell-checkout.mjs.)
+const claims = (await spellImport("src/compiler/item-claims.js"))?.claims ?? null;
 // (Why it claims one, and what its item spellshape and item cast readers read: an item it shares, its other activations read here.)
-const spellModule = await Promise.all([import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-casts.js")]).catch(() => Promise.all([import("../../pf2e-automatic-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-resolution/src/compiler/item-casts.js")])).catch(() => null);
+const spellModule = spellCheckout ? await Promise.all([spellImport("src/compiler/item-claims.js"), spellImport("src/compiler/item-spellshape.js"), spellImport("src/compiler/item-casts.js")]) : null;
 const claimsWhy = spellModule ? (item) => spellModule[0].itemClaims(item) : null;
 const spellModuleReads = spellModule ? (item) => ({ shapes: (spellModule[1].readItemSpellshape(item)?.activations ?? []).map((activation) => activation.label), casts: (spellModule[2].readItemCasts(item)?.casts ?? []).map((cast) => cast.uuid) }) : null;
 // (PF2e's alchemical bombs, for a snare loaded with them — Bomb Snare's: src/compiler/bomb-snare.js, 2026-10-28.)

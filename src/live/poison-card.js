@@ -194,6 +194,36 @@ const AGAIN = /\bcan't (?:do so|use (?:it|this|that)(?: [\w' -]+?)?) again for\b
 export const repeatsLater = (text = "") => AGAIN.test(text) || ATTACKER.test(text) || KILLED.test(text) || Boolean(timesOf(text));
 // (A number of uses within its time, Follypops' "up to three times": open until then, or the time is up — suite review 12-20.)
 const NUMBERS = { two: 2, three: 3, four: 4, five: 5, six: 6 };
+// (One of several types, each its own stages — Follypops' pops: "Type hotpops", a cone, 4d6 then 2d6 then 1d6 fire, a Reflex save each blast.
+// Its type picked once, the first time; each use then the next stage — suite review 12-20.)
+const FIELD = /@(Template|Damage|Check)\[((?:[^\[\]]|\[[^\]]*\])*)\]/g;
+export function stagedOf(plan, html = "") {
+    const parts = String(html).split(/<strong>Type<\/strong>\s*/i).slice(1);
+    if (parts.length < 2 || plan?.resolution?.kind !== "save") return null;
+    const choices = [];
+    for (const part of parts) {
+        const name = part.replace(/<[^>]+>/g, " ").trim().split(/\s+/)[0];
+        let area = null, check = null;
+        const damages = [];
+        for (const [, kind, body] of part.matchAll(FIELD)) {
+            const [first, ...rest] = body.split("|");
+            const named = Object.fromEntries(rest.map((one) => one.split(":")).filter((pair) => pair.length > 1));
+            if (kind === "Template") area = { type: first, value: Number(named.distance) };
+            if (kind === "Damage") damages.push(first);
+            if (kind === "Check" && /^(fortitude|reflex|will)$/.test(first)) check = { roll: "save", statistic: first, basic: rest.includes("basic"), against: { dc: "fixed", value: Number(named.dc) } };
+        }
+        if (!name || !area?.value || !check?.against?.value || damages.length < 2) return null;
+        const stage = (formula) => {
+            const component = [{ id: "0", formula, type: null, category: null }];
+            const row = (multiplier) => ({ damage: { mode: "shared", multiplier, sourceComponentIds: multiplier ? ["0"] : [] }, effects: [] });
+            return { ...plan, notes: undefined, targeting: { ...(plan.targeting ?? {}), area }, resolution: { kind: "save", check, sharedDamage: { rollOnce: true, components: component }, outcomes: check.basic ? { criticalSuccess: row(0), success: row(0.5), failure: row(1), criticalFailure: row(2) } : plan.resolution.outcomes } };
+        };
+        choices.push({ name: name.charAt(0).toUpperCase() + name.slice(1), stages: damages.map(stage) });
+    }
+    return { choices };
+}
+export const stagePlan = (state) => (state?.staged && Number.isInteger(state.stagedChoice) ? state.staged.choices[state.stagedChoice]?.stages?.[state.uses ?? 0] ?? null : null);
+
 export function timesOf(text = "") {
     const match = /\bup to (two|three|four|five|six|\d+) times\b/i.exec(String(text));
     return match ? NUMBERS[match[1].toLowerCase()] ?? Number(match[1]) : null;
@@ -204,8 +234,8 @@ export function timesOf(text = "") {
 // attackChoices: a spellgun's attack modifiers its user has, [{ kind, label, modifier }] (scripts/poisons.js).
 // when: the moment it's used at each time, its words ("the first time each round {user} uses Fly …", src/compiler/round-burst.js).
 // ends: the Effect its use ends on its user ({ uuid, label }: Blight Breath's resistance, gone with the exhale).
-export function createExposureCard({ plan, item, user, later = false, repeat = false, until = null, maxUses = null, own = false, attacker = false, attackChoices = null, when = null, ends = null }) {
-    return { kind: "expose", status: "open", plan, item, user, delivery: deliveryOf(plan) ?? null, later, ...(later && repeat ? { repeat: true, until, uses: 0, ...(maxUses ? { maxUses } : {}) } : {}), ...(later && when ? { when } : {}), ...(later && ends ? { ends } : {}), ...(own ? { own: true } : {}), ...(attacker ? { attacker: attacker === "touch" ? "touch" : true } : {}), ...(attackChoices ? { attackChoices, attackChoice: 0 } : {}), results: [] };
+export function createExposureCard({ plan, item, user, later = false, repeat = false, until = null, maxUses = null, own = false, attacker = false, attackChoices = null, when = null, ends = null, staged = null, bound = null, gate = null }) {
+    return { kind: "expose", status: "open", plan, item, user, ...(staged ? { staged, stagedChoice: null } : {}), ...(bound ? { bound } : {}), ...(gate ? { gate } : {}), delivery: deliveryOf(plan) ?? null, later, ...(later && repeat ? { repeat: true, until, uses: 0, ...(maxUses ? { maxUses } : {}) } : {}), ...(later && when ? { when } : {}), ...(later && ends ? { ends } : {}), ...(own ? { own: true } : {}), ...(attacker ? { attacker: attacker === "touch" ? "touch" : true } : {}), ...(attackChoices ? { attackChoices, attackChoice: 0 } : {}), results: [] };
 }
 
 // The plan with the check picked: Twisting Twine's Trip in place of its Disarm (plan.checkChoices [{ label, resolution }]).
@@ -261,15 +291,26 @@ export function afterExposure(state, lines, worldTime) {
     return { ...state, status: keep ? "open" : "applied", ...(state.repeat ? { uses } : {}), results: [...(state.results ?? []), ...lines].slice(-6) };
 }
 
-export function exposureCardHTML(state, { canApply = false } = {}) {
+export function exposureCardHTML(original, { canApply = false } = {}) {
+    // (Its stage now, once its type is picked — Follypops'.)
+    const state = stagePlan(original) ? { ...original, plan: stagePlan(original) } : original;
     const open = state.status === "open";
     const automatic = state.plan?.resolution?.check?.roll === "automatic";
     const checked = state.plan?.resolution?.check?.roll === "skill";
     const who = EXPOSED_BY[state.delivery] ?? AREA_WORDS(state.plan?.targeting?.area);
     const used = state.uses ? ` (used ${state.uses} time${state.uses === 1 ? "" : "s"}${state.maxUses ? ` of ${state.maxUses}` : ""})` : state.maxUses ? ` (up to ${state.maxUses} times)` : "";
     // (Until its user's rage ends, Instinct Crown (Dragon)'s.)
-    const again = !state.repeat ? "" : state.plan?.retaliation?.untilRage ? ` It stays open until ${state.user?.name ?? "its user"}'s rage ends${used}.` : state.attacker || state.when ? ` It stays open until its time is up${used}.` : ` It can be used again${used} until its time is up, after each recharge.`;
-    const hint = !open ? "" : state.step === "then"
+    const again = !state.repeat ? "" : state.plan?.retaliation?.untilRage ? ` It stays open until ${state.user?.name ?? "its user"}'s rage ends${used}.` : state.attacker || state.when ? ` It stays open until its time is up${used}.` : state.maxUses ? ` It can be used${used} until its time is up.` : ` It can be used again${used} until its time is up, after each recharge.`;
+    const staged = state.staged ?? null;
+    const stage = staged && Number.isInteger(state.stagedChoice) ? `${staged.choices[state.stagedChoice].name}: use ${(state.uses ?? 0) + 1} of ${staged.choices[state.stagedChoice].stages.length}. ` : "";
+    const gated = state.gate === "gm-failed" && state.bound;
+    const hint = !open ? "" : staged && !Number.isInteger(state.stagedChoice)
+        ? `<p class="aar-hint">Kept for later: its type is picked once, at the first use (${escape(staged.choices.map((choice) => `${choice.name}: ${choice.stages[0].targeting.area.value}-foot ${choice.stages[0].targeting.area.type}, ${saveText(choice.stages[0])}`).join("; "))}). Each time ${escape(state.user.name)} uses it, target the creatures in its area and press the button.${escape(again)}</p>`
+        : gated
+        ? `<p class="aar-hint">Each time ${escape(state.user.name)} Sustains it to give ${escape(state.bound.name)} another command: once the GM confirms its last save failed and that command is spent, press the button (${escape(saveText(state.plan))}). A success ends it.${escape(again)}</p>`
+        : stage
+        ? `<p class="aar-hint">${escape(stage)}Target the creatures in its ${escape(String(state.plan.targeting.area.value))}-foot ${escape(state.plan.targeting.area.type)} (${escape(saveText(state.plan))}) and press the button.${escape(again)}</p>`
+        : state.step === "then"
         ? `<p class="aar-hint">If the attack hit: target the creature hit and press the button for its ${escape(saveText(state.plan.thenSave))}.</p>${state.plan.thenCritical === "worse" && canApply ? `<p class="aar-actions"><label><input type="checkbox" data-air-field="critical"> It was a critical hit: its save one degree worse</label></p>` : ""}`
         : state.own
         ? `<p class="aar-hint">${escape(state.user.name)}'s own ${/ save\b/.test(saveText(state.plan)) ? "save" : "check"} (${escape(saveText(state.plan))}).</p>`
@@ -290,6 +331,14 @@ export function exposureCardHTML(state, { canApply = false } = {}) {
     const ownLowered = state.plan?.allyArea ? [] : (state.plan?.item?.reduce ?? []).filter((one) => !one.who && one.slug).map((one) => `${state.user.name}: ${one.slug} lowered by ${one.by === "all" ? "all of it" : one.by}.`);
     const aroundLines = [...(state.plan?.around ?? []).map((entry) => `Then ${saveText(entry.plan)} for ${entry.allies ? "its allies" : "the creatures"} within ${entry.radius} feet of it.`), ...ownLowered, ...(state.step === "then" ? [] : traitLines(state.plan)), ...(state.plan?.then ? [`Then: ${state.plan.then}.`] : []), ...(state.plan?.gate?.action ? [`Only after a successful ${state.plan.gate.action.replace(/-/g, " ")}: Apply checks ${state.user.name}'s latest one in the chat.`] : state.plan?.gate?.strike || state.plan?.gate?.twoUnarmed ? [`After ${state.plan.gate.twoUnarmed ? "two unarmed hits on one creature" : "a hit with it"}, checked when it was activated${state.plan.struckToken ? "; with none targeted, it's at the creature struck" : ""}.`] : [])];
     const notes = open && [...aroundLines, ...(state.plan?.notes ?? [])].length ? `<ul class="aar-notes">${[...aroundLines, ...(state.plan?.notes ?? [])].map((note) => `<li>${escape(note)}</li>`).join("")}</ul>` : "";
+    // (Its type, picked once — Follypops'.)
+    const typePick = open && canApply && staged && !Number.isInteger(state.stagedChoice)
+        ? `<p class="aar-actions">Type: <select data-air-field="stagedChoice">${staged.choices.map((choice, index) => `<option value="${index}">${escape(choice.name)}</option>`).join("")}</select></p>`
+        : "";
+    // (The GM's word on the last save, Ebon Marionette's Sustain: failed and its command spent, or a success that ends it.)
+    const lastPick = open && canApply && gated
+        ? `<p class="aar-actions">Last save (GM): <select data-air-field="last"><option value="">—</option><option value="failed">failed, its command spent</option><option value="succeeded">succeeded: it ends</option></select></p>`
+        : "";
     // (A check to pick — Twisting Twine's Disarm or Trip: a picker.)
     const checkPick = open && canApply && (state.plan?.checkChoices?.length ?? 0) > 1
         ? `<p class="aar-actions">Check: <select data-air-field="checkChoice">${state.plan.checkChoices.map((choice, index) => `<option value="${index}"${index === (state.checkChoice ?? 0) ? " selected" : ""}>${escape(choice.label)}</option>`).join("")}</select></p>`
@@ -310,6 +359,6 @@ export function exposureCardHTML(state, { canApply = false } = {}) {
             ? `<p class="aar-actions">Attack: <select data-air-field="attackChoice">${state.attackChoices.map((choice, index) => `<option value="${index}"${index === (state.attackChoice ?? 0) ? " selected" : ""}>${escape(choice.label)}</option>`).join("")}</select></p>`
             : (state.attackChoices ?? []).length ? `<p class="aar-actions">Attack: ${escape(state.attackChoices[0].label)}</p>`
                 : `<p class="aar-hint">${escape(state.user.name)} has no spell attack or firearm Strike: the GM rolls the attack.</p>`;
-    return `<section class="pf2e-aar-card pf2e-air-card" data-air-status="${escape(state.status)}"><header><strong>${escape(state.item.name)}</strong><span class="aar-check">${state.delivery ? `${escape(state.delivery)} poison` : automatic ? "No save" : checked ? "Check" : escape(saveText(state.plan))}</span></header>${hint}${attack}${checkPick}${pick}${amount}${notes}${results}${controls}</section>`;
+    return `<section class="pf2e-aar-card pf2e-air-card" data-air-status="${escape(state.status)}"><header><strong>${escape(state.item.name)}</strong><span class="aar-check">${staged && !Number.isInteger(state.stagedChoice) ? `DC ${escape(String(staged.choices[0].stages[0].resolution.check.against.value))} basic save` : state.delivery ? `${escape(state.delivery)} poison` : automatic ? "No save" : checked ? "Check" : escape(saveText(state.plan))}</span></header>${hint}${typePick}${lastPick}${attack}${checkPick}${pick}${amount}${notes}${results}${controls}</section>`;
 }
 

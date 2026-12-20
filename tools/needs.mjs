@@ -6,6 +6,7 @@
 // Writes reports/needs.json and docs/needs.md (PF2e's items by name), and .cache/needs-third-party.json (the modules' items, by name:
 // git ignores it, as tools/census-third-party.mjs keeps their names out of the repository).
 
+import { spellCheckout, spellImport } from "./spell-checkout.mjs";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -37,9 +38,9 @@ const spellEffects = spellEffectIndex(documents(path.join(pf2ePacks, "spell-effe
 const itemEffects = equipmentEffectIndex(documents(path.join(pf2ePacks, "equipment-effects")));
 const spells = spellIndex(documents(path.join(pf2ePacks, "spells")));
 const basicActions = compileBasicActions(documents(path.join(pf2ePacks, "actions")).filter((doc) => BASIC_ACTIONS.includes(doc.system?.slug)));
-// (Suite review 12-20: the spell module by its folder name here, else its older one.)
-const claims = await import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js").catch(() => import("../../pf2e-automatic-resolution/src/compiler/item-claims.js")).then((module) => module.claims).catch(() => null);
-const spellModule = await Promise.all([import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-casts.js")]).catch(() => Promise.all([import("../../pf2e-automatic-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-resolution/src/compiler/item-casts.js")])).catch(() => null);
+// (The spell module's one checkout beside this one, or none: tools/spell-checkout.mjs.)
+const claims = (await spellImport("src/compiler/item-claims.js"))?.claims ?? null;
+const spellModule = spellCheckout ? await Promise.all([spellImport("src/compiler/item-claims.js"), spellImport("src/compiler/item-spellshape.js"), spellImport("src/compiler/item-casts.js")]) : null;
 const claimsWhy = spellModule ? (item) => spellModule[0].itemClaims(item) : null;
 const spellModuleReads = spellModule ? (item) => ({ shapes: (spellModule[1].readItemSpellshape(item)?.activations ?? []).map((activation) => activation.label), casts: (spellModule[2].readItemCasts(item)?.casts ?? []).map((cast) => cast.uuid) }) : null;
 const options = { basicActions, spellEffects, spells, claims, claimsWhy, spellModuleReads, itemEffects };

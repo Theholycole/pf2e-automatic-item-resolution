@@ -3,7 +3,7 @@
 // card on the target (the ability module's api.live.postCard, the affliction
 // handed to Pseudo Afflictions as for monster venom); a critical miss wastes it.
 
-import { ATTACKER, MODULE_KEY, afterExposure, createExposureCard, distancePenalty, isOwnSave, createPoisonCard, exposureCardHTML, poisonCardHTML, poisonEffectSource, poisonStrike, poisonableWeapons, coatableWeapons, repeatsLater, saveText, timesOf, withAttackChoice, withCheckChoice, worseSave } from "../src/live/poison-card.js";
+import { ATTACKER, MODULE_KEY, afterExposure, createExposureCard, distancePenalty, isOwnSave, createPoisonCard, exposureCardHTML, poisonCardHTML, poisonEffectSource, poisonStrike, poisonableWeapons, coatableWeapons, repeatsLater, saveText, stagedOf, stagePlan, timesOf, withAttackChoice, withCheckChoice, worseSave } from "../src/live/poison-card.js";
 import { itemDuration, plainText } from "../src/compiler/rows.js";
 import { withDamageChoice } from "../src/compiler/beads.js";
 import { scaledPlan } from "../src/compiler/scaled.js";
@@ -112,7 +112,10 @@ export async function postExposureCard({ message, plan, used, actor, token, late
     const repeat = later && repeatsLater(text);
     const time = repeat ? itemDuration(text) : null;
     const until = time ? game.time.worldTime + time.value * (SECONDS[time.unit] ?? 3600) : null;
-    const state = createExposureCard({ plan, item: { name: used.data.name, uuid: used.data.uuid ?? null }, user: entryOf(token, actor), later, repeat, until, maxUses: repeat ? timesOf(text) : null, own: plan.ownSave === true || isOwnSave(plan, text), attacker: /\bcreature (?:that|who) touches you\b/i.test(text) ? "touch" : ATTACKER.test(text), attackChoices: plan.ownCheck?.choose ? attackChoices(actor, plan.ownCheck.choose, { atLeast: plan.ownCheck.atLeast ?? null }) : null });
+    // (Its type picked once, each use its next stage — Follypops': src/live/poison-card.js stagedOf.)
+    const staged = later ? stagedOf(plan, used.data.system?.description?.value) : null;
+    if (staged) plan = { ...plan, notes: undefined };
+    const state = createExposureCard({ plan, item: { name: used.data.name, uuid: used.data.uuid ?? null }, user: entryOf(token, actor), later, repeat, until, maxUses: repeat ? timesOf(text) : null, staged, own: plan.ownSave === true || isOwnSave(plan, text), attacker: /\bcreature (?:that|who) touches you\b/i.test(text) ? "touch" : ATTACKER.test(text), attackChoices: plan.ownCheck?.choose ? attackChoices(actor, plan.ownCheck.choose, { atLeast: plan.ownCheck.atLeast ?? null }) : null });
     return ChatMessage.create({ content: exposureCardHTML(state, { canApply: true }), speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: state } } });
 }
 
@@ -164,9 +167,27 @@ export function attackChoices(actor, kinds, { atLeast = null } = {}) {
 }
 
 // targets: the token uuids the presser had targeted.
-export async function applyExposureCard(message, { targets = [], damageChoice = null, attackChoice = null, checkChoice = null, scaled = null, critical = false } = {}) {
+export async function applyExposureCard(message, { targets = [], damageChoice = null, attackChoice = null, checkChoice = null, scaled = null, critical = false, stagedChoice = null, last = null, gm = false } = {}) {
     let state = stateOf(message);
     if (!state || state.kind !== "expose" || state.status !== "open") return null;
+    // (Its type picked once, the first time, then kept; each use its next stage — Follypops', suite review 12-20.)
+    if (state.staged) {
+        const choice = Number.isInteger(state.stagedChoice) ? state.stagedChoice : Number.isInteger(stagedChoice) && state.staged.choices[stagedChoice] ? stagedChoice : null;
+        if (choice === null) throw new Error("Pick its type first.");
+        state = { ...state, stagedChoice: choice };
+        const plan = stagePlan(state);
+        if (!plan) throw new Error("It was already used up.");
+        state = { ...state, plan };
+    }
+    // (Ebon Marionette's Sustain: the GM's word that the last save failed and its command is spent — or a success, which ends it.)
+    if (state.gate === "gm-failed" && state.bound) {
+        if (!gm) throw new Error(`the GM confirms ${state.bound.name}'s last save first.`);
+        if (last === "succeeded") {
+            const over = { ...state, status: "applied", results: [...state.results, `${state.bound.name} succeeded at its save: the hold ends.`].slice(-6) };
+            return message.update({ content: exposureCardHTML(over, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: over });
+        }
+        if (last !== "failed") throw new Error(`say whether ${state.bound.name}'s last save failed (its command spent) or succeeded.`);
+    }
     // (The check picked: Twisting Twine's Disarm or Trip.)
     if (Number.isInteger(checkChoice) && state.plan?.checkChoices?.[checkChoice]) state = { ...state, checkChoice };
     // (A spellgun's attack, as picked; with none its user has, the GM rolls it.)
@@ -197,9 +218,24 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
     // (The drinker's own save: its user's own token — else its token on the scene being viewed.)
     const ownToken = state.own ? state.user.tokenUuid ?? (await fromUuid(state.user.actorUuid).catch(() => null))?.getActiveTokens?.(false, true)?.[0]?.uuid ?? game.scenes?.viewed?.tokens?.find?.((token) => token.actor?.uuid === state.user.actorUuid || token.actorId === state.user.actorUuid?.split(".").at(-1))?.uuid ?? null : null;
     // (None targeted after a gated hit: the creature it struck, src/compiler/strike-gate.js.)
-    const chosen = state.own ? [ownToken].filter(Boolean) : Array.isArray(targets) && targets.length ? targets : state.plan?.struckToken ? [state.plan.struckToken] : [];
+    // (Bound to the creature it took, Ebon Marionette's: none other — suite review 12-20.)
+    const chosen = state.own ? [ownToken].filter(Boolean) : Array.isArray(targets) && targets.length ? targets : state.bound ? [state.bound.tokenUuid] : state.plan?.struckToken ? [state.plan.struckToken] : [];
     const tokens = (await Promise.all(chosen.map((uuid) => fromUuid(uuid).catch(() => null)))).filter(Boolean);
-    if (!tokens.length) throw new Error(state.own ? `${state.user.name} has no token here.` : "Target the creatures first.");
+    if (!tokens.length) throw new Error(state.bound ? `${state.bound.name} isn't there any more.` : state.own ? `${state.user.name} has no token here.` : "Target the creatures first.");
+    if (state.bound && (tokens.length !== 1 || tokens[0].uuid !== state.bound.tokenUuid || (tokens[0].actor?.uuid ?? null) !== state.bound.actorUuid)) throw new Error(`it holds ${state.bound.name} only.`);
+    let bindNow = null;
+    if (state.plan?.bind && !state.bound) {
+        if (tokens.length !== 1) throw new Error("target one creature.");
+        // (Its user's token, else its token on the target's scene — a sheet's activation names none.)
+        const userActor = await fromUuid(state.user.actorUuid).catch(() => null);
+        const from = (state.user.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null) ?? tokens[0].parent?.tokens?.find?.((token) => token.actor?.uuid === state.user.actorUuid || (userActor && token.actorId === userActor.id)) ?? null;
+        if (!from) throw new Error(`${state.user.name} has no token to measure ${state.plan.bind.within} feet from.`);
+        if ((from.parent?.id ?? null) !== (tokens[0].parent?.id ?? null)) throw new Error(`${tokens[0].name ?? tokens[0].actor?.name} isn't on ${state.user.name}'s scene.`);
+        const grid = { size: canvas.grid.size, gridFeet: canvas.dimensions?.distance ?? 5 };
+        const feet = distanceFeet(spaceOf(from.object ?? from), spaceOf(tokens[0].object ?? tokens[0]), grid);
+        if (!(feet <= state.plan.bind.within)) throw new Error(`${tokens[0].name ?? tokens[0].actor?.name} is ${feet} feet away: within ${state.plan.bind.within} feet only.`);
+        bindNow = { tokenUuid: tokens[0].uuid, actorUuid: tokens[0].actor?.uuid ?? null, name: tokens[0].name ?? tokens[0].actor?.name };
+    }
     // (No more enemies than its warriors, Spiritual Warhorn's.)
     if (Number(state.plan?.ownCheck?.warriors) > 0 && tokens.length > Number(state.plan.ownCheck.warriors)) throw new Error(`${state.item.name}: target up to ${state.plan.ownCheck.warriors} enemies.`);
     // (A retaliation only for creatures of a trait, a third-party salve's oozes: another refused.)
@@ -276,7 +312,7 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
     if (postCard && actor) {
         // (A rider only for some creatures, Moonlit Spellgun's Enfeebled at one silver gets past: their card has it, src/live/if-target.js.)
         const played = withAttackChoice(scaledPlan(withDamageChoice(withCheckChoice(state.plan, state.checkChoice ?? 0), state.damageChoice ?? 0), state.scaledAmount), state);
-        const carded = [];
+        const carded = [], failed = [], excluded = [];
         // (A creature immune to its delivery, PF2e's Immunity — Choral Toga's Elysium's Gasp against an inhaled poison —: no card for it, found by
         // the 2026-10-28 case writers.)
         const delivered = state.delivery ? tokens.filter((token) => immuneTo(token.actor ?? token.object?.actor, state.delivery)) : [];
@@ -301,9 +337,20 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
                 }
                 continue;
             }
-            carded.push(...group.tokens);
-            await postCard({ plan: group.plan, item: itemRecord(state.item.name, state.item.uuid, state.plan), sourceActor: actor, sourceToken, tokens: group.tokens.map((token) => token.object ?? token), cause: state.delivery ? `${state.delivery} poison` : undefined });
+            // (Its card posted, or not: a failed post isn't a use — the card stays as it was, to press again; one the ability module left out on
+            // purpose, its own immunity or exception — the GM told there —, is. Suite review 12-20.)
+            const posted = await postCard({ plan: group.plan, item: itemRecord(state.item.name, state.item.uuid, state.plan), sourceActor: actor, sourceToken, tokens: group.tokens.map((token) => token.object ?? token), cause: state.delivery ? `${state.delivery} poison` : undefined }).catch((error) => {
+                console.error(`${MODULE_ID} | save card`, error);
+                return undefined;
+            });
+            if (posted) carded.push(...group.tokens);
+            else if (posted === null && (group.plan.trigger?.immunity || group.plan.exceptTrait || group.plan.immuneSense)) {
+                excluded.push(...group.tokens);
+                lines.push(`${group.tokens.map((token) => token.name ?? token.actor?.name).join(", ")}: left out of ${state.item.name}'s card (immune or excepted; the GM was told).`);
+            } else failed.push(...group.tokens);
         }
+        if (failed.length && !carded.length && !excluded.length && !delivered.length && !lines.some((line) => /immune to|instead of the save/.test(line))) throw new Error(`its save card couldn't be posted: nothing was used. Press it again.`);
+        if (failed.length) lines.push(`${failed.map((token) => token.name ?? token.actor?.name).join(", ")}: its save card couldn't be posted (${saveText(played)}; roll it by hand).`);
         // (Warriors beyond the enemies targeted, Spiritual Warhorn's: each Strikes them again in turn, a card of its own.)
         const warriors = Number(played?.ownCheck?.warriors) || 0;
         if (warriors > tokens.length && carded.length) {
@@ -386,7 +433,7 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
     if (again?.plan && next.status === "applied") {
         const seconds = again.rounds ? Number(again.rounds) * 6 : again.time ? Number(again.time.value) * (SECONDS[again.time.unit] ?? 3600) : null;
         const repeat = Boolean(again.later && (again.repeat || again.rounds));
-        const card = createExposureCard({ plan: again.plan, item: state.item, user: state.user, later: Boolean(again.later), repeat, until: repeat && seconds ? game.time.worldTime + seconds : null, own: Boolean(again.own), attacker: again.attacker ?? false, when: again.when ?? null });
+        const card = createExposureCard({ plan: again.plan, item: state.item, user: state.user, later: Boolean(again.later), repeat, until: repeat && seconds ? game.time.worldTime + seconds : null, own: Boolean(again.own), attacker: again.attacker ?? false, when: again.when ?? null, bound: bindNow ?? state.bound ?? null, gate: again.gate ?? null });
         await ChatMessage.create({ content: exposureCardHTML(card, { canApply: true }), speaker: message.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: card } } });
         next.results = [...(next.results ?? []), `${saveText(again.plan)}: its card follows.`].slice(-6);
     }

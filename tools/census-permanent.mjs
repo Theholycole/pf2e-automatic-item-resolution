@@ -5,6 +5,7 @@
 //
 // Usage: node tools/census-permanent.mjs [packsDirectory] → reports/census-permanent.json, docs/census-permanent.md.
 
+import { spellCheckout, spellImport } from "./spell-checkout.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -33,10 +34,10 @@ const itemEffects = equipmentEffectIndex(readDocuments(path.join(packsDirectory,
 const spells = spellIndex(readDocuments(path.join(packsDirectory, "spells")).filter((doc) => doc.collection === "items"));
 const basicActions = compileBasicActions(readDocuments(path.join(packsDirectory, "actions")).filter((doc) => doc.collection === "items" && BASIC_ACTIONS.includes(doc.system?.slug)));
 // The spell module's claims (its src/compiler/item-claims.js, by its id next to this folder), when it's there.
-// (Suite review 12-20: the spell module by its folder name here, else its older one.)
-const claims = await import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js").catch(() => import("../../pf2e-automatic-resolution/src/compiler/item-claims.js")).then((module) => module.claims).catch(() => null);
+// (The spell module's one checkout beside this one, or none: tools/spell-checkout.mjs.)
+const claims = (await spellImport("src/compiler/item-claims.js"))?.claims ?? null;
 // (Why it claims one, and what its item spellshape and item cast readers read: an item it shares, its other activations read here.)
-const spellModule = await Promise.all([import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-casts.js")]).catch(() => Promise.all([import("../../pf2e-automatic-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-resolution/src/compiler/item-casts.js")])).catch(() => null);
+const spellModule = spellCheckout ? await Promise.all([spellImport("src/compiler/item-claims.js"), spellImport("src/compiler/item-spellshape.js"), spellImport("src/compiler/item-casts.js")]) : null;
 const claimsWhy = spellModule ? (item) => spellModule[0].itemClaims(item) : null;
 const spellModuleReads = spellModule ? (item) => ({ shapes: (spellModule[1].readItemSpellshape(item)?.activations ?? []).map((activation) => activation.label), casts: (spellModule[2].readItemCasts(item)?.casts ?? []).map((cast) => cast.uuid) }) : null;
 
