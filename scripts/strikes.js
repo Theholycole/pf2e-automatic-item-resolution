@@ -133,6 +133,8 @@ async function useOne(actor, effect, rider) {
     return effect.update({ [`flags.${MODULE_ID}.${MODULE_KEY}.uses`]: left, [`flags.${MODULE_ID}.${MODULE_KEY}.awaiting`]: false });
 }
 
+const expiredEffect = (effect) => Boolean(effect?.isExpired || effect?.system?.expired || effect?._source?.system?.expired);
+
 // PF2e's attack roll by a creature with a readied Strike: its riders on a hit, spent either way — after the hit's damage
 // roll when its Effect gives that roll something. PF2e's damage roll then spends it (an item whose Strike already hit
 // readies the damage roll alone).
@@ -141,7 +143,12 @@ export async function strikeWithRider(message) {
     if (context?.type === "damage-roll") return damageWithRider(message);
     if (context?.type !== "attack-roll" || !context.outcome) return;
     const actor = message.actor;
-    const effect = (actor?.itemTypes?.effect ?? []).find((entry) => entry.flags?.[MODULE_ID]?.[MODULE_KEY]);
+    // (2026-12-20, Astra's full Item review spec 4: an expired readying — PF2e's isExpired or system.expired, kept with automatic removal
+    // off — does nothing, and is removed.)
+    const readied = (actor?.itemTypes?.effect ?? []).filter((entry) => entry.flags?.[MODULE_ID]?.[MODULE_KEY]);
+    const stale = readied.filter(expiredEffect);
+    if (stale.length) await actor.deleteEmbeddedDocuments?.("Item", stale.map((entry) => entry.id)).catch(() => null);
+    const effect = readied.find((entry) => !expiredEffect(entry));
     if (!effect) return;
     const rider = effect.flags[MODULE_ID][MODULE_KEY];
     const options = context.options ?? [];
@@ -465,7 +472,7 @@ async function damageWithRider(message) {
     const context = message.flags.pf2e.context;
     if (context.sourceType !== "attack") return;
     const actor = message.actor;
-    const effect = (actor?.itemTypes?.effect ?? []).find((entry) => entry.flags?.[MODULE_ID]?.[MODULE_KEY]);
+    const effect = (actor?.itemTypes?.effect ?? []).find((entry) => entry.flags?.[MODULE_ID]?.[MODULE_KEY] && !expiredEffect(entry));
     if (!effect) return;
     const rider = effect.flags[MODULE_ID][MODULE_KEY];
     if (!addsToDamage(rider.plan)) return;

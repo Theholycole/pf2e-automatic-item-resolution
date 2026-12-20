@@ -10,6 +10,7 @@ import { onlyHarms } from "../src/compiler/pf2e-rules.js";
 import { bombCardHTML, cloudLine, createBombCard, riderRow, saveFor, splashRadiusOf, splashText, withChoices } from "../src/live/bomb-card.js";
 import { ABILITY_ID, FLAG, MODULE_ID, applyRiders, creatureOf, creaturesNear, damageRollClass, entryOf, stateOf, itemRecord } from "./foundry.js";
 import { withUserDCs } from "./item-dcs.js";
+const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 
 // Whether the creature hit takes a gated rider: "void-healing" (undead, or a creature with void healing), "living" (not undead nor
 // a construct).
@@ -73,7 +74,7 @@ async function cardForSplash(message, context, weapon, { claims = null } = {}) {
     const target = targetToken?.actor ? entryOf(targetToken.object ?? targetToken, targetToken.actor) : null;
     // (Wider when its readied Strike says so, Ice Zuggle Orb's supercharged throw: src/live/bomb-card.js splashRadiusOf, 2026-10-28.)
     const radius = splashRadiusOf(context.options);
-    const near = target ? creaturesNear(targetToken, radius) : [];
+    const near = target ? creaturesNear(targetToken, radius, { includeHidden: true }) : [];
     if (!near.length && !(context.outcome === "failure" && target)) return;
     const actor = message.actor;
     if (!actor) return;
@@ -93,8 +94,21 @@ async function cardForSplash(message, context, weapon, { claims = null } = {}) {
         harms,
         radius
     });
-    const card = await ChatMessage.create({ content: bombCardHTML(state, { canApply: true }), speaker: message.speaker, flags: { [MODULE_ID]: { [FLAG]: state } } });
+    const card = await postBombCard(message, state, { hidden: Boolean((targetToken?.object?.document ?? targetToken?.document ?? targetToken)?.hidden) || near.some((entry) => entry.hidden) });
     if (card) await message.update({ [`flags.${MODULE_ID}.coveredSplash`]: indices, [`flags.${MODULE_ID}.covered`]: card.id });
+}
+
+// (2026-12-20, Astra's full Item review spec 1 and 5: a card with a GM-hidden creature on it — the target or one in its splash — is the
+// GMs': whispered to them, its names and results kept there; the thrower told the GM applies it.)
+async function postBombCard(message, state, { hidden = false } = {}) {
+    const gms = (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
+    if (hidden) state.gmOnly = true;
+    const card = await ChatMessage.create({ content: bombCardHTML(state, { canApply: true }), speaker: message.speaker, ...(hidden ? { whisper: gms } : {}), flags: { [MODULE_ID]: { [FLAG]: state } } });
+    if (hidden && card) {
+        const owners = (game.users?.filter?.((user) => !user.isGM && message.actor?.testUserPermission?.(user, "OWNER")) ?? []).map((user) => user.id);
+        if (owners.length) await ChatMessage.create({ speaker: message.speaker, whisper: owners, content: `<p><strong>${escapeHTML(state.item?.name ?? "The bomb")}</strong>: the GM resolves where it landed.</p>` }).catch(() => null);
+    }
+    return card;
 }
 
 export async function cardForBomb(message, { claims = null } = {}) {
@@ -110,11 +124,11 @@ export async function cardForBomb(message, { claims = null } = {}) {
     const target = targetToken?.actor ? entryOf(targetToken.object ?? targetToken, targetToken.actor) : null;
     const { splash, indices } = splashOf(message, context.outcome);
     const radius = splashRadiusOf(context.options);
-    const near = target ? creaturesNear(targetToken, radius) : [];
+    const near = target ? creaturesNear(targetToken, radius, { includeHidden: true }) : [];
     const row = riderRow({ plan, outcome: context.outcome });
     const riders = target && ((row?.effects ?? []).length || (row?.modifiers ?? []).length || row?.forcedMovement);
     const save = plan.item?.save ?? null;
-    const burst = target && save?.scope === "burst" ? creaturesNear(targetToken, save.radius ?? 5) : [];
+    const burst = target && save?.scope === "burst" ? creaturesNear(targetToken, save.radius ?? 5, { includeHidden: true }) : [];
     const saves = target && save && (save.scope !== "target" || ["success", "criticalSuccess"].includes(context.outcome));
     const cloud = target && cloudLine({ plan, target, outcome: context.outcome });
     if (!riders && !saves && !cloud && !(splash.length && (near.length || (context.outcome === "failure" && target)))) return;
@@ -132,7 +146,7 @@ export async function cardForBomb(message, { claims = null } = {}) {
         burst,
         radius
     });
-    const card = await ChatMessage.create({ content: bombCardHTML(state, { canApply: true }), speaker: message.speaker, flags: { [MODULE_ID]: { [FLAG]: state } } });
+    const card = await postBombCard(message, state, { hidden: Boolean((targetToken?.object?.document ?? targetToken?.document ?? targetToken)?.hidden) || [...near, ...burst].some((entry) => entry.hidden) });
     // PF2e's splash-only rolls are the card's: their apply buttons come off the message.
     if (card && indices.length) await message.update({ [`flags.${MODULE_ID}.coveredSplash`]: indices, [`flags.${MODULE_ID}.covered`]: card.id });
 }

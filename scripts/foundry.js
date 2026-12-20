@@ -1,6 +1,6 @@
 // Foundry helpers the item module's cards share (scripts/live.js, scripts/bombs.js).
 
-import { distanceFeet } from "../../pf2e-resolution-core/src/model/grid.js";
+import { tokenDistance } from "./token-distance.js";
 import { recoveryText, rollFormula } from "../src/live/card.js";
 
 export const MODULE_ID = "pf2e-automatic-item-resolution";
@@ -30,29 +30,43 @@ export function spaceOf(token) {
     return { x: Number(data.x), y: Number(data.y), w: Math.max(1, Number(data.width ?? 1)) * size, h: Math.max(1, Number(data.height ?? 1)) * size, elevation: Number(data.elevation ?? 0) };
 }
 
-// The visible creatures within that many feet of a token on the current scene (not the token itself).
-export function creaturesNear(token, feet = 5) {
-    const placeable = token?.object ?? token;
-    const sceneId = placeable?.document?.parent?.id ?? placeable?.parent?.id;
-    if (!placeable || !canvas?.ready || sceneId !== canvas.scene?.id) return [];
-    const from = spaceOf(placeable);
-    const grid = { size: canvas.grid.size, gridFeet: canvas.dimensions?.distance ?? 5 };
-    return canvas.tokens.placeables
-        .filter((other) => other !== placeable && other.document?.uuid !== placeable.document?.uuid && other.actor?.isOfType?.("creature") && !other.document.hidden && distanceFeet(from, spaceOf(other), grid) <= feet)
-        .map((other) => entryOf(other, other.actor));
+// The creatures within that many feet of a token on its own scene and Level (not the token itself), measured from the scene's token documents
+// — not the canvas the GM happens to be viewing — with elevation and size (2026-12-20, Astra's full Item review spec 2). Hidden ones only with
+// includeHidden, marked hidden: true (spec 5: the GM's to decide, never shown to the players).
+const sceneTokens = (doc) => [...(doc?.parent?.tokens?.contents ?? doc?.parent?.tokens ?? [])];
+// (Each with its actor — a scene's documents', else the viewed canvas's placeables when the scene has no token collection to read.)
+const poolOf = (doc) => {
+    const all = sceneTokens(doc);
+    if (all.length) return all.map((other) => Object.assign(Object.create(other), { _actorOf: other.actor }));
+    return canvas?.ready && doc.parent?.id === canvas.scene?.id ? canvas.tokens.placeables.map((other) => Object.assign(Object.create(other.document ?? other), { _actorOf: other.actor ?? other.document?.actor })) : [];
+};
+// (A token record without its position — a uuid's lookup that gave something else —: its document from the scene or canvas by uuid.)
+const docOf = (token) => {
+    const doc = token?.document ?? token?.object?.document ?? token;
+    if (!doc || Number.isFinite(Number(doc.x))) return doc;
+    const uuid = doc.uuid ?? token?.uuid;
+    return sceneTokens(doc).find((other) => other.uuid === uuid) ?? canvas?.tokens?.placeables?.find?.((other) => other.document?.uuid === uuid)?.document ?? doc;
+};
+export function creaturesNear(token, feet = 5, { includeHidden = false } = {}) {
+    const doc = docOf(token);
+    if (!doc) return [];
+    const pool = poolOf(doc);
+    return pool
+        .filter((other) => other && other.uuid !== doc.uuid && other._actorOf?.isOfType?.("creature") && (includeHidden || !other.hidden) && tokenDistance(doc, other) <= feet)
+        .map((other) => ({ ...entryOf(other, other._actorOf), ...(other.hidden ? { hidden: true } : {}) }));
 }
 
 // How many items of a name there are within that many feet of a token, its own actor's too — a creature's or a pile's (each item's
 // quantity): Flawed Orb of Gold Dragonkind's Orb Shards (plan.dcNear, 2026-10-27).
 export function itemsNear(token, name, feet) {
-    const placeable = token?.object ?? token;
-    const sceneId = placeable?.document?.parent?.id ?? placeable?.parent?.id;
-    if (!placeable || !canvas?.ready || sceneId !== canvas.scene?.id) return 0;
-    const from = spaceOf(placeable);
-    const grid = { size: canvas.grid.size, gridFeet: canvas.dimensions?.distance ?? 5 };
+    const doc = docOf(token);
+    if (!doc) return 0;
+    const pool = poolOf(doc);
     const want = String(name ?? "").toLowerCase();
-    const near = canvas.tokens.placeables.filter((other) => other.actor && (other === placeable || other.document?.uuid === placeable.document?.uuid || distanceFeet(from, spaceOf(other), grid) <= feet));
-    return [...new Set(near.map((other) => other.actor))].reduce((sum, actor) => sum + [...(actor.items ?? [])].filter((item) => String(item.name ?? "").toLowerCase() === want).reduce((count, item) => count + (Number(item.system?.quantity) || 1), 0), 0);
+    const near = pool.filter((other) => other?._actorOf && (other.uuid === doc.uuid || tokenDistance(doc, other) <= feet)).map((other) => other._actorOf);
+    const own = token?.actor ?? doc.actor;
+    if (own && !near.includes(own)) near.push(own);
+    return [...new Set(near)].reduce((sum, actor) => sum + [...(actor.items ?? [])].filter((item) => String(item.name ?? "").toLowerCase() === want).reduce((count, item) => count + (Number(item.system?.quantity) || 1), 0), 0);
 }
 
 // The actor and token of a card's entry.

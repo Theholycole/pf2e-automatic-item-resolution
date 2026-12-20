@@ -76,6 +76,7 @@ import { applyTakeCard, postTakeCard } from "./take.js";
 import { applyFeatUseCard, postFeatUseCard } from "./feat-uses.js";
 import { applyBondCard, postBondCard } from "./bonds.js";
 import { applyFoundCard, postFoundCard } from "./found.js";
+import { tokenDistance } from "./token-distance.js";
 import { checkSpend, payRegain, paySpend, refundSpend, reserveSpend } from "./spend.js";
 import { placeLight } from "./placed-light.js";
 import { readProficiencyRequirement, requirementWarning } from "../src/compiler/requirement.js";
@@ -1072,6 +1073,15 @@ async function applyCard(message, { drinker = null, ceremony = false, resistType
     const core = game.modules.get(CORE_ID)?.api;
     if (!core) throw new Error("The resolution core isn't active.");
     if (state.drinker !== null && Number.isInteger(drinker) && state.drinkers[drinker]) state = { ...state, drinker };
+    // (2026-12-20, Astra's full Item review spec 3: a drinker other than its user — fed it within 5 feet when posted — still there and still
+    // within 5 feet, on its user's scene and Level, when it's applied; else refused, to pick again.)
+    const fed = state.drinker !== null && Number.isInteger(state.drinker) ? state.drinkers?.[state.drinker] : null;
+    if (fed && fed.actorUuid !== state.user?.actorUuid) {
+        const there = fed.tokenUuid ? await fromUuid(fed.tokenUuid).catch(() => null) : null;
+        const from = state.user?.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null;
+        if (!there) throw new Error(`${fed.name} isn't there any more — pick who drinks it again.`);
+        if (from && !(tokenDistance(from, there) <= 5)) throw new Error(`${fed.name} is no longer within 5 feet of ${state.user.name} — pick a creature in reach.`);
+    }
     // (Granted to allies: each creature the presser targets in turn, as the drinker — Warpipes' Effect on each.)
     const allies = state.plan.item?.recipient === "targets" ? await targetedCreatures(targets) : null;
     if (allies && !allies.length) throw new Error("Target the creatures it helps first, then press Apply.");

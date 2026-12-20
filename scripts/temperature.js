@@ -5,7 +5,7 @@
 // radius; Traveler's Cloak's fatigue hours only at the temperatures it works at. A consumable's or an activation's protection is the
 // item card's Effect instead, with the environment module's flag (scripts/live.js).
 
-import { distanceFeet } from "../../pf2e-resolution-core/src/model/grid.js";
+import { tokenDistance } from "./token-distance.js";
 import { ENVIRONMENT_ID, auraOf, passiveOf, plainOf, readTemperature, whileOf } from "../src/compiler/temperature.js";
 
 const STEPS = ["incredible-cold", "extreme-cold", "severe-cold", "mild-cold", "normal", "mild-heat", "severe-heat", "extreme-heat", "incredible-heat"];
@@ -93,7 +93,6 @@ export function temperatureProtections(actor, { temperature = null } = {}) {
     // (Auras: its own banner, and its allies' within their radius.)
     if (token && scene) {
         const size = scene.grid?.size ?? 100;
-        const spaceOf = (doc) => ({ x: Number(doc.x), y: Number(doc.y), w: (Number(doc.width) || 1) * size, h: (Number(doc.height) || 1) * size, elevation: Number(doc.elevation ?? 0) });
         for (const other of scene.tokens ?? []) {
             const holder = other.actor;
             if (!holder || other.hidden) continue;
@@ -102,7 +101,8 @@ export function temperatureProtections(actor, { temperature = null } = {}) {
                 const reading = readingOf(item);
                 if (!reading?.aura || !inUse(item, reading.while)) continue;
                 if (reading.aura.who === "allies" && !(self ? reading.aura.self : holder.isAllyOf?.(actor) ?? holder.alliance === actor.alliance)) continue;
-                if (!self && distanceFeet(spaceOf(other), spaceOf(token), { size, gridFeet: scene.grid?.distance ?? 5 }) > reading.aura.radius) continue;
+                // (Full Item review spec 2: PF2e's distance with Levels and height — a banner upstairs isn't within its radius.)
+                if (!self && !(tokenDistance(other, token) <= reading.aura.radius)) continue;
                 const entry = entryOf(reading, `${item.name} (${self ? "its" : `${holder.name}'s`} aura)`, felt);
                 if (entry) out.push(entry);
             }

@@ -12,6 +12,19 @@ const WHAT_WORDS = { save: "saving throw", attack: "attack roll", check: "check"
 export async function postRerollCard({ message, plan, used, actor, token }) {
     // (Kept for later, Old Tillimaquin's 24 hours: when it was given.)
     const state = { ...createRerollCard({ plan, item: { name: used.data.name, uuid: used.data.uuid ?? null }, user: entryOf(token, actor) }), ...(plan.reroll?.within ? { at: game.time.worldTime } : {}) };
+    // (2026-12-20, Astra's full Item review spec 9: its user's own triggering roll bound when it's posted, and shown — a later roll isn't
+    // rerolled in its place. One kept for later, or another creature's, is still found when it applies.)
+    const reroll = plan.reroll ?? {};
+    if (actor && !reroll.within && !["companion", "either", "target", "allies"].includes(reroll.who) && reroll.what !== "damage") {
+        const recent = (game.messages?.contents ?? []).slice(-RECENT);
+        const id = triggeringRoll(recent.map(asRoll), reroll, { actorUuid: actor.uuid, actorId: actor.id });
+        const found = id ? game.messages.get(id) : null;
+        if (found) {
+            state.triggerId = id;
+            const total = found.rolls?.[0]?.total;
+            state.results = [`For ${actor.name}'s ${String(found.flavor ?? "roll").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)}${Number.isFinite(total) ? ` (${total})` : ""}.`];
+        }
+    }
     return ChatMessage.create({ content: rerollCardHTML(state, { canApply: true }), speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: state } } });
 }
 
@@ -39,7 +52,13 @@ export async function applyRerollCard(message, { targets = [] } = {}) {
     const refused = laterRefusal(reroll, { at: state.at, now: game.time.worldTime, record: holder?.getFlag?.(MODULE_ID, "rerollsBy"), actorUuid: actor.uuid });
     if (refused) throw new Error(`${state.item.name}: ${refused}.`);
     const recent = (game.messages?.contents ?? []).slice(-RECENT);
-    const id = triggeringRoll(recent.map(asRoll), reroll, { actorUuid: actor.uuid, actorId: actor.id });
+    // (The roll it was posted for, still eligible — there, still failed, not rerolled since; never another in its place.)
+    const bound = state.triggerId ? game.messages.get(state.triggerId) : null;
+    if (state.triggerId && !bound) throw new Error(`${state.item.name}: the roll it was used for isn't in the chat any more.`);
+    const rerolledSince = bound && recent.some((entry) => entry.flags?.pf2e?.context?.isReroll && entry.id !== bound.id && Number(entry.timestamp ?? 0) > Number(bound.timestamp ?? 0) && (entry.actor?.uuid ?? null) === (bound.actor?.uuid ?? null) && entry.flags?.pf2e?.context?.type === bound.flags?.pf2e?.context?.type);
+    if (rerolledSince) throw new Error(`${state.item.name}: that roll was already rerolled.`);
+    const id = bound ? triggeringRoll([asRoll(bound)], reroll, { actorUuid: actor.uuid, actorId: actor.id }) : triggeringRoll(recent.map(asRoll), reroll, { actorUuid: actor.uuid, actorId: actor.id });
+    if (bound && !id) throw new Error(`${state.item.name}: the roll it was used for can't be rerolled with it now.`);
     if (!id) throw new Error(reroll.who === "attacker" ? `No attack roll at ${state.user.name}${reroll.contest ? "" : " to reroll"} in the recent chat.` : `No ${reroll.statistic ? `${reroll.statistic} ` : ""}${WHAT_WORDS[reroll.what] ?? "roll"} by ${actor.name} to reroll in the recent chat.`);
     if (holder) await holder.setFlag(MODULE_ID, "rerollsBy", withLaterUse(holder.getFlag(MODULE_ID, "rerollsBy"), reroll, { now: game.time.worldTime, actorUuid: actor.uuid }));
     // (Behind a coin flip, Lucky Silver's and Fortune's Coin's: the card flips it; the other side, nothing happens.)

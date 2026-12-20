@@ -87,7 +87,9 @@ export async function strikeWithPoison(message) {
         const immune = !group?.plan ? "by kind" : immuneTo(targetToken.actor ?? targetToken.object?.actor, "injury");
         if (immune) {
             noticeImmunity({ actor: targetToken.actor ?? targetToken.object?.actor, token: targetToken, blocked: poison.item.name, why: immune === "by kind" ? "immune by its kind" : `immune to ${immune}` });
-            await ChatMessage.create({ speaker, content: `<p><strong>${poison.item.name}</strong>: ${targetToken.name ?? targetToken.actor?.name} is immune to it (${immune}).</p>` });
+            // (Full Item review spec 1: a GM-hidden creature's immunity is the GMs' to read.)
+            const secret = Boolean(targetToken.hidden ?? targetToken.document?.hidden);
+            await ChatMessage.create({ speaker, ...(secret ? { whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id) } : {}), content: `<p><strong>${poison.item.name}</strong>: ${targetToken.name ?? targetToken.actor?.name} is immune to it (${immune}).</p>` });
             return;
         }
         await postCard({ plan: group.plan, item: { name: poison.item.name, uuid: poison.item.uuid ?? null }, sourceActor: actor, sourceToken: sourceToken?.document ?? sourceToken, tokens: [targetToken.object ?? targetToken], cause: `${poison.weaponName} hit` });
