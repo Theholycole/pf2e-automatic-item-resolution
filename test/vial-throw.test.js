@@ -1,0 +1,113 @@
+// (2026-12-20, Astra's batch-3 review, from its vial.mjs: the ways card → this module's zone → the ability module's startZone, over document
+// doubles.) A thrown vial makes one area and is used up once: two cards for the last one, two choices at once, a refused write, another
+// scene, no ability module.
+import base from "node:test";
+import assert from "node:assert/strict";
+
+// (The suite runs in one process: the globals these doubles set are put back after each test.)
+const NAMES = ["CONST", "canvas", "ChatMessage", "ui", "game", "fromUuid"];
+const test = (name, fn) => base(name, async (t) => {
+    const saved = Object.fromEntries(NAMES.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+    try {
+        await fn(t);
+    } finally {
+        for (const key of NAMES) {
+            if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
+            else delete globalThis[key];
+        }
+    }
+});
+
+const { startZone } = await import("../../pf2e-automatic-ability-resolution/scripts/zones.js");
+const { startItemZone } = await import("../scripts/zones.js");
+const { applyWaysCard } = await import("../scripts/ways.js");
+const { createWaysCard } = await import("../src/live/ways-card.js");
+
+function world(mode, { quantity = 1 } = {}) {
+    const counts = { stock: quantity, regions: 0, picks: 0 };
+    const region = () => ({ uuid: `r${++counts.regions}`, delete: async () => { counts.regions--; } });
+    const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async () => [region()] };
+    const token = { parent: scene, id: "t", x: 200, y: 200, width: 1, height: 1 };
+    const actor = { uuid: "Actor.A", name: "Alchemist", getActiveTokens: () => [token] };
+    const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto") counts.stock = 0; } };
+    Object.assign(globalThis, {
+        CONST: { GRID_SNAPPING_MODES: { VERTEX: 1, CENTER: 2 } },
+        canvas: { grid: { getSnappedPoint: (point) => point }, scene: mode === "offscene" ? { id: "other" } : scene, regions: { placeRegion: async (_data, options) => { counts.picks++; options.onMove?.({ shape: { move() {} }, position: { x: 247, y: 251 }, snap: true }); return mode === "cancel" && counts.picks === 1 ? null : region(); } } },
+        ChatMessage: { getSpeaker() {}, create: async (data) => data },
+        ui: { notifications: { info() {}, warn() {} } },
+        game: { users: { filter: () => [] }, modules: { get: () => (mode === "missing" ? null : { api: { live: { startZone } } }) } },
+        fromUuid: async (uuid) => (uuid === actor.uuid ? actor : uuid === vial.uuid && counts.stock ? vial : null)
+    });
+    const zone = (type) => ({ name: type, plan: { builtin: "zone", spendOnPlace: true, zone: { centre: "placed", area: { type, value: 5 }, damage: [{ when: "start", formulas: ["8[fire]"] }], lasts: { value: 1, unit: "minutes" } } } });
+    const card = () => {
+        let state = createWaysCard({ plan: { builtin: "ways", once: true, ways: [zone("square"), zone("burst")] }, item: { name: "Volatile Vial", uuid: vial.uuid }, user: { name: actor.name, actorUuid: actor.uuid } });
+        return { getFlag: () => state, update: async (data) => (state = Object.values(data)[1]) };
+    };
+    const use = (message, choice) => applyWaysCard(message, { choice }, startItemZone);
+    return { counts, card, use };
+}
+
+test("one vial, one area, used up", async () => {
+    const { counts, card, use } = world("normal");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 0, regions: 1, picks: 1 });
+    assert.equal(message.getFlag().status, "applied");
+});
+
+test("called off, then placed: one area, one used up", async () => {
+    const { counts, card, use } = world("cancel");
+    const message = card();
+    await use(message, 1);
+    assert.equal(message.getFlag().status, "open");
+    await use(message, 0);
+    assert.deepEqual(counts, { stock: 0, regions: 1, picks: 2 });
+});
+
+test("two cards for the last vial: the second has nothing left to throw", async () => {
+    const { counts, card, use } = world("stale");
+    const first = card();
+    const second = card();
+    await use(first, 1);
+    await use(second, 0);
+    assert.deepEqual(counts, { stock: 0, regions: 1, picks: 1 });
+    assert.match(second.getFlag().results.at(-1), /no Volatile Vial left to throw/);
+});
+
+test("two cards with two vials: each makes its area and uses one", async () => {
+    const { counts, card, use } = world("normal", { quantity: 2 });
+    await Promise.all([use(card(), 1), use(card(), 0)]);
+    assert.deepEqual(counts, { stock: 0, regions: 2, picks: 2 });
+});
+
+test("two choices pressed at once on one card: one area", async () => {
+    const { counts, card, use } = world("overlap");
+    const message = card();
+    await Promise.all([use(message, 0), use(message, 1)]);
+    assert.deepEqual(counts, { stock: 0, regions: 1, picks: 1 });
+});
+
+test("a refused use-up removes its area: never a free one", async () => {
+    const { counts, card, use } = world("veto");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 1, regions: 0, picks: 1 });
+    assert.match(message.getFlag().results.at(-1), /couldn't be used up/);
+});
+
+test("the GM on another scene: nothing made or used up, told which scene", async () => {
+    const { counts, card, use } = world("offscene");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 1, regions: 0, picks: 0 });
+    assert.match(message.getFlag().results.at(-1), /view Battle/);
+    assert.equal(message.getFlag().status, "open");
+});
+
+test("no ability module: by hand, said so, nothing used up", async () => {
+    const { counts, card, use } = world("missing");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 1, regions: 0, picks: 0 });
+    assert.match(message.getFlag().results.at(-1), /by hand/);
+});

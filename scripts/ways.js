@@ -3,6 +3,7 @@
 
 import { createWaysCard, waysCardHTML, waysSpent } from "../src/live/ways-card.js";
 import { FLAG, MODULE_ID, encounterOf, entryOf, stateOf } from "./foundry.js";
+import { serially } from "./serial.js";
 import { frequencyText, overLimit, perWord, usesNow, withUse, withoutUse } from "../src/live/activations-card.js";
 
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
@@ -33,7 +34,11 @@ export async function postWaysCard({ message, plan, used, actor, token }) {
 }
 
 // choices: { choice } (the way). postCardFor: scripts/live.js's, passed in.
-export async function applyWaysCard(message, { choice = null } = {}, postCardFor) {
+// (One at a time per card, read fresh: two choices pressed at once use it once — Astra, 2026-12-20.)
+export function applyWaysCard(message, options = {}, postCardFor) {
+    return serially(message?.id ? `ways:${message.id}` : message, () => applyWaysCardNow(message, options, postCardFor));
+}
+async function applyWaysCardNow(message, { choice = null } = {}, postCardFor) {
     const state = stateOf(message);
     if (!state || state.kind !== "ways" || state.status !== "open") return null;
     const index = Number.isInteger(choice) && state.plan.ways[choice] ? choice : state.choice ?? 0;
@@ -48,14 +53,18 @@ export async function applyWaysCard(message, { choice = null } = {}, postCardFor
     if (way.frequency?.max && state.item.uuid) await countWay(state.item.uuid, `${way.plan?.item?.activation?.index ?? 0}:${way.frequencyKey ?? index}`, way.frequency, `${state.item.name} (${way.name})`);
     const result = await postCardFor({ message: null, plan: way.plan, used, actor, token });
     // (An area its user called off placing, the ability module's zone with no Region made: the card stays as it was, to pick again.)
-    if (way.plan.builtin === "zone" && Array.isArray(result?.regions) && !result.regions.length) {
-        const kept = { ...state, choice: index, results: [...state.results, `${way.name}: not placed.`] };
+    // (2026-12-20: told why — the scene to view, or nothing left to throw (the card closed) — and instructions by hand told apart from an area made.)
+    const manual = way.plan.builtin === "zone" && result?.manual;
+    if (way.plan.builtin === "zone" && !manual && Array.isArray(result?.regions) && !result.regions.length) {
+        const why = result.offScene ? `not placed: view ${result.offScene} to place it` : result.refused ? `not placed: ${result.refused}` : "not placed";
+        const kept = { ...state, choice: index, results: [...state.results, `${way.name}: ${why}.`], ...(/left to throw/.test(result.refused ?? "") ? { status: "applied" } : {}) };
         return message.update({ content: waysCardHTML(kept, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: kept });
     }
     // (A way that isn't one of the activation's uses, Tengu Feather Fan's cantrip: the use activating it counted given back.)
     if (way.refund && state.item.uuid) await refundWay(state.item.uuid, way.plan);
     // (Used once, a snare's crafted choice: closed; and one of so many uses, Hook Chain's, once they're spent.)
-    const after = { ...state, choice: index, results: [...state.results, `${way.name}: ${way.plan.builtin === "zone" ? "placed" : "its card"}.`] };
+    const said = way.plan.builtin !== "zone" ? "its card" : manual ? "to mark by hand (the GM was told; nothing used up)" : "placed";
+    const after = { ...state, choice: index, results: [...state.results, `${way.name}: ${said}.`] };
     const next = waysSpent(after) ? { ...after, status: "applied" } : after;
     return message.update({ content: waysCardHTML(next, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: next });
 }

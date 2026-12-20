@@ -13,11 +13,18 @@ import { pauseItem } from "./paused-item.js";
 import { aroundZone, exemptSpec } from "../src/live/cube.js";
 import { vehicleFor, vehicleZone } from "../src/live/vehicle-aura.js";
 import { withAfflictionItem } from "../src/live/zone-afflictions.js";
+import { serially } from "./serial.js";
 
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 
 // (userId: who used it — its targets, for an area round the vehicle it targets.)
-export async function startItemZone({ plan: given, used, actor, token, userId = null }) {
+// (2026-12-20, Astra's batch-3 review: a thrown item used up as its area lands, Volatile Vial's — one at a time per owned stack, so two cards
+// for the last one make one area.)
+export function startItemZone(args) {
+    const uuid = args?.used?.data?.uuid;
+    return args?.plan?.spendOnPlace && uuid ? serially(`stock:${uuid}`, () => startItemZoneNow(args)) : startItemZoneNow(args);
+}
+async function startItemZoneNow({ plan: given, used, actor, token, userId = null }) {
     const startZone = game.modules.get(ABILITY_ID)?.api?.live?.startZone;
     // (Its saves' affliction the item's own, Kraken Bottle's ink: the item's compendium source, which outlasts the bottle used up — 2026-10-28.)
     const plan = withAfflictionItem(given, used.data._stats?.compendiumSource ?? used.data.flags?.core?.sourceId ?? used.data.uuid ?? null);
@@ -68,6 +75,8 @@ export async function startItemZone({ plan: given, used, actor, token, userId = 
         const grid = own?.parent?.grid?.size ? { size: own.parent.grid.size, gridFeet: own.parent.grid.distance ?? 5 } : null;
         const zone = grid ? aroundZone(plan.zone, { x: Number(own.x), y: Number(own.y), w: Math.max(1, Number(own.width) || 1) * grid.size, h: Math.max(1, Number(own.height) || 1) * grid.size }, grid) : plan.zone;
         const before = Date.now();
+        // (A thrown item: one must be left to throw, now — not when the card was posted.)
+        if (plan.spendOnPlace && used.data.uuid && !(await stockOf(used.data.uuid))) return { regions: [], refused: `no ${used.data.name.replace(/ \(.*\)$/, "")} left to throw` };
         const started = await startZone({ item, plan: zone === plan.zone ? plan : { ...plan, zone }, sourceToken: token?.document ?? token });
         // (Its difficult terrain not for creatures of some traits, The Eye of the Slumberer's water creatures: the core's selective terrain on its
         // Regions' movement cost — those creatures on the scene now at their normal cost.)
@@ -76,24 +85,41 @@ export async function startItemZone({ plan: given, used, actor, token, userId = 
         if (plan.zone?.light) await lightZone(plan.zone.light, plan.zone.lasts, { scene: (token?.document ?? token)?.parent ?? canvas.scene, item }).catch((error) => console.error(`${MODULE_ID} | zone light`, error));
         // (A thrown item that's gone once its area lands, Volatile Vial's: one used up when the ability module says it placed a Region —
         // nothing when the placing was called off, or with an ability module that doesn't say.)
-        if (plan.spendOnPlace && started?.regions?.length && used.data.uuid) await spendOne(used.data.uuid).catch((error) => console.error(`${MODULE_ID} | used up`, error));
+        if (plan.spendOnPlace && started?.regions?.length && used.data.uuid) {
+            const spent = await spendOne(used.data.uuid).catch((error) => (console.error(`${MODULE_ID} | used up`, error), false));
+            // (Not used up — gone meanwhile, or the write refused: its area goes too, so there's never a free one.)
+            if (!spent) {
+                for (const region of started.regions) await region.delete?.().catch?.(() => null);
+                return { ...started, regions: [], refused: `${used.data.name.replace(/ \(.*\)$/, "")} couldn't be used up, so its area was removed` };
+            }
+        }
         return started;
     }
     const what = plan.zone?.once ? "Set the snare in a square within reach; the first creature to enter it attempts its save." : "Mark its area on the scene.";
-    return ChatMessage.create({
+    // (Told, not made: the caller says so — 2026-12-20.)
+    const told = await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
         whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id),
-        content: `<p><strong>${used.data.name}</strong>: ${what} (the ability module's zones aren't there to place it).</p>`
+        content: `<p><strong>${escape(used.data.name)}</strong>: ${what} (the ability module's zones aren't there to place it).</p>`
     });
+    return { regions: [], manual: true, message: told };
 }
 
-// One of an item's stack used up, the last deleted (a thrown vial).
+// How many of an owned item are left (0 when it's gone).
+async function stockOf(uuid) {
+    const owned = await fromUuid(uuid).catch(() => null);
+    return owned?.actor ? Math.max(0, Number(owned.system?.quantity ?? 1) || 0) : 0;
+}
+
+// One of an item's stack used up, the last deleted (a thrown vial): true when the stack shows it afterwards.
 async function spendOne(uuid) {
     const owned = await fromUuid(uuid).catch(() => null);
-    if (!owned?.actor) return;
-    const quantity = Number(owned.system?.quantity) || 1;
+    if (!owned?.actor) return false;
+    const quantity = Math.max(0, Number(owned.system?.quantity ?? 1) || 0);
+    if (quantity < 1) return false;
     if (quantity > 1) await owned.update({ "system.quantity": quantity - 1 });
     else await owned.delete();
+    return (await stockOf(uuid)) === quantity - 1;
 }
 
 // The zone's Regions made since then (the ability module's, for this item): each movement-cost behaviour flagged with the core's selective
