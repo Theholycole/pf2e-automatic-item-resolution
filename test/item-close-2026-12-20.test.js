@@ -141,3 +141,111 @@ test("Ebon Marionette from a sheet, no token named: its user's token on Joe's sc
     await send({ action: "apply", messageId: card.id, targets: [joe.token.uuid] });
     assert.equal(foundry.posted.length, before + 1);
 });
+
+// (Item closeout, second pass: hidden creatures, a follow-up card that wouldn't post, locked targets, what counts as within 40 feet.)
+const { createCard, cardHTML } = await import("../../pf2e-automatic-ability-resolution/src/live/card.js");
+const fresh = (name, x, y) => {
+    const actor = foundry.makeActor({ id: `close2-${name}-${Math.random().toString(36).slice(2, 7)}`, name });
+    foundry.place(actor, x, y);
+    return actor;
+};
+
+test("Ebon Marionette at a GM-hidden creature: the players' card never names it; the Sustain card is the GMs'", async () => {
+    const elf = foundry.makeActor({ id: "close2-elf", name: "Mira", owners: ["player"] });
+    foundry.place(elf, 100, 47000);
+    const ghost = fresh("Ghostly Gil", 200, 47000);
+    ghost.token.document.hidden = true;
+    const item = foundry.giveItem(elf, source("Ebon Marionette"));
+    await send({ action: "activate", itemUuid: item.uuid, activation: 0 });
+    const card = latestCard();
+    const count = foundry.messages.length;
+    await send({ action: "apply", messageId: card.id, targets: [ghost.token.uuid] }, "gm");
+    assert.ok(!card.content.includes("Gil") && !JSON.stringify(card.flags).includes("Gil"), card.content);
+    const later = foundry.messages.slice(count);
+    const sustain = later.find((message) => message.flags?.[MODULE_ID]?.card?.bound);
+    assert.deepEqual(sustain.whisper, ["gm"]);
+    for (const message of later.filter((one) => one.content.includes("Gil"))) assert.deepEqual(message.whisper, ["gm"], message.content);
+    // (Later presses: still the GMs'.)
+    await send({ action: "apply", messageId: sustain.id, targets: [], last: "failed" }, "gm");
+    assert.deepEqual(sustain.whisper, ["gm"]);
+});
+
+test("Ebon Marionette: its Sustain card refused or failing once the first save posts — the first use settled once, the GM told", async () => {
+    for (const fail of [async () => null, async () => {
+        throw new Error("blocked");
+    }]) {
+        const item = foundry.giveItem(user, source("Ebon Marionette"));
+        await send({ action: "activate", itemUuid: item.uuid, activation: 0 });
+        const card = latestCard(), create = ChatMessage.create, count = foundry.messages.length, before = foundry.posted.length;
+        ChatMessage.create = async function (data, ...rest) {
+            return data?.flags?.[MODULE_ID]?.card?.bound ? fail() : create.call(this, data, ...rest);
+        };
+        try {
+            await send({ action: "apply", messageId: card.id, targets: [joe.token.uuid] });
+            await send({ action: "apply", messageId: card.id, targets: [joe.token.uuid] });
+        } finally {
+            ChatMessage.create = create;
+        }
+        assert.equal(foundry.posted.length, before + 1, "one Will card");
+        assert.equal(card.flags[MODULE_ID].card.status, "applied");
+        assert.match(card.content, /couldn&#39;t be posted: the GM goes on by hand/);
+        assert.doesNotMatch(card.content, /its card follows/);
+        assert.ok(foundry.messages.slice(count).some((message) => message.whisper?.includes("gm") && /Go on by hand.*Joe only/.test(message.content)));
+    }
+});
+
+test("Ebon Marionette's save cards are locked to their creature: no Use my targets on either", async () => {
+    const item = foundry.giveItem(user, source("Ebon Marionette"));
+    await send({ action: "activate", itemUuid: item.uuid, activation: 0 });
+    const before = foundry.posted.length;
+    await send({ action: "apply", messageId: latestCard().id, targets: [joe.token.uuid] });
+    await send({ action: "apply", messageId: latestCard().id, targets: [], last: "failed" }, "gm");
+    const plans = foundry.posted.slice(before).map((one) => one.plan);
+    assert.deepEqual(plans.map((plan) => plan.lockTargets), [true, true]);
+    for (const plan of plans) {
+        const html = cardHTML(createCard({ plan, ability: { name: "Ebon Marionette" }, source: { name: "Elf" }, targets: [{ id: "joe", name: "Joe", tokenUuid: joe.token.uuid }] }));
+        assert.doesNotMatch(html, /data-aar-action="targets"/);
+    }
+});
+
+test("Ebon Marionette's 40 feet: a creature on its user's Level, on that scene's own grid", async () => {
+    const elf = foundry.makeActor({ id: "close2-elf2", name: "Nell", owners: ["player"] });
+    foundry.place(elf, 100, 48000);
+    for (const [why, set] of [["floor", (gil) => {
+        gil.token.document.level = "B";
+        elf.token.document.level = "A";
+    }], ["grid", (gil) => {
+        gil.token.document.x = 600;
+        gil.token.document.parent.grid = { size: 50, distance: 5 };
+    }], ["hazard", (gil) => {
+        gil.isOfType = (kind) => kind === "hazard";
+    }]]) {
+        const gil = fresh("Gil", 200, 48000);
+        const grid = gil.token.document.parent.grid;
+        set(gil);
+        const item = foundry.giveItem(elf, source("Ebon Marionette"));
+        await send({ action: "activate", itemUuid: item.uuid, activation: 0 });
+        const before = foundry.posted.length;
+        try {
+            await send({ action: "apply", messageId: latestCard().id, targets: [gil.token.uuid] });
+        } finally {
+            gil.token.document.parent.grid = grid;
+            gil.token.document.level = elf.token.document.level = undefined;
+        }
+        assert.equal(foundry.posted.length, before, why);
+    }
+});
+
+test("Ebon Marionette: its creature hidden by the GM after the first save — the Sustain card goes to the GMs from then on", async () => {
+    const elf = foundry.makeActor({ id: "close2-elf3", name: "Oona", owners: ["player"] });
+    foundry.place(elf, 100, 49000);
+    const gil = fresh("Hidden-later Hal", 200, 49000);
+    const item = foundry.giveItem(elf, source("Ebon Marionette"));
+    await send({ action: "activate", itemUuid: item.uuid, activation: 0 });
+    await send({ action: "apply", messageId: latestCard().id, targets: [gil.token.uuid] });
+    const sustain = latestCard();
+    assert.deepEqual(sustain.whisper ?? [], []);
+    gil.token.document.hidden = true;
+    await send({ action: "apply", messageId: sustain.id, targets: [], last: "failed" }, "gm");
+    assert.deepEqual(sustain.whisper, ["gm"]);
+});

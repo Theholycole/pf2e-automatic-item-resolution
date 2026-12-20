@@ -517,6 +517,8 @@ const READINGS = [
                 // (Bound to the one creature within its feet at the activation, through every Sustain — suite review 12-20.)
                 targeting: { target: "1 creature", range: `${envision[1]} feet`, area: null },
                 bind: { within: Number(envision[1]) },
+                // (Its save card held to that creature in the ability module too: no retargeting it.)
+                lockTargets: true,
                 resolution: { kind: "save", check: { roll: "save", statistic: "will", basic: false, against: { dc: "fixed", value: Number(command[1]) } }, sharedDamage: null, outcomes: { criticalSuccess: none(), success: none(), failure: failed(), criticalFailure: failed() } }
             };
             return {

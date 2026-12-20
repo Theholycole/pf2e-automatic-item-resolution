@@ -9,6 +9,7 @@ import { withDamageChoice } from "../src/compiler/beads.js";
 import { scaledPlan } from "../src/compiler/scaled.js";
 import { ABILITY_ID, FLAG, MODULE_ID, creaturesNear, entryOf, healCreature, lowerCondition, spaceOf, stateOf, itemRecord } from "./foundry.js";
 import { distanceFeet } from "../../pf2e-resolution-core/src/model/grid.js";
+import { tokenDistance } from "./token-distance.js";
 import { targetGroups } from "../src/live/if-target.js";
 import { withoutHitDamage } from "../src/live/scaled.js";
 import { withStrikeFormula } from "../src/live/strike-as.js";
@@ -230,10 +231,12 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
         const userActor = await fromUuid(state.user.actorUuid).catch(() => null);
         const from = (state.user.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null) ?? tokens[0].parent?.tokens?.find?.((token) => token.actor?.uuid === state.user.actorUuid || (userActor && token.actorId === userActor.id)) ?? null;
         if (!from) throw new Error(`${state.user.name} has no token to measure ${state.plan.bind.within} feet from.`);
-        if ((from.parent?.id ?? null) !== (tokens[0].parent?.id ?? null)) throw new Error(`${tokens[0].name ?? tokens[0].actor?.name} isn't on ${state.user.name}'s scene.`);
-        const grid = { size: canvas.grid.size, gridFeet: canvas.dimensions?.distance ?? 5 };
-        const feet = distanceFeet(spaceOf(from.object ?? from), spaceOf(tokens[0].object ?? tokens[0]), grid);
-        if (!(feet <= state.plan.bind.within)) throw new Error(`${tokens[0].name ?? tokens[0].actor?.name} is ${feet} feet away: within ${state.plan.bind.within} feet only.`);
+        // (A creature, on its user's scene and Level, measured on that scene's own grid — not the GM's view: scripts/token-distance.js.)
+        const creature = tokens[0].actor ?? tokens[0].object?.actor;
+        if (!creature?.isOfType?.("creature")) throw new Error(`${tokens[0].name ?? creature?.name ?? "That"} isn't a creature.`);
+        const feet = tokenDistance(from, tokens[0]);
+        if (!Number.isFinite(feet)) throw new Error(`${tokens[0].name ?? creature.name} isn't on ${state.user.name}'s scene and Level.`);
+        if (!(feet <= state.plan.bind.within)) throw new Error(`${tokens[0].name ?? creature.name} is ${feet} feet away: within ${state.plan.bind.within} feet only.`);
         bindNow = { tokenUuid: tokens[0].uuid, actorUuid: tokens[0].actor?.uuid ?? null, name: tokens[0].name ?? tokens[0].actor?.name };
     }
     // (No more enemies than its warriors, Spiritual Warhorn's.)
@@ -434,9 +437,36 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
         const seconds = again.rounds ? Number(again.rounds) * 6 : again.time ? Number(again.time.value) * (SECONDS[again.time.unit] ?? 3600) : null;
         const repeat = Boolean(again.later && (again.repeat || again.rounds));
         const card = createExposureCard({ plan: again.plan, item: state.item, user: state.user, later: Boolean(again.later), repeat, until: repeat && seconds ? game.time.worldTime + seconds : null, own: Boolean(again.own), attacker: again.attacker ?? false, when: again.when ?? null, bound: bindNow ?? state.bound ?? null, gate: again.gate ?? null });
-        await ChatMessage.create({ content: exposureCardHTML(card, { canApply: true }), speaker: message.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: card } } });
-        next.results = [...(next.results ?? []), `${saveText(again.plan)}: its card follows.`].slice(-6);
+        // (Held to a GM-hidden creature, Ebon Marionette's: its card the GMs' — its words and flags name it —, its user told the GM has it.)
+        const gms = (game.users?.filter?.((one) => one.isGM) ?? []).map((one) => one.id);
+        const secretCard = Boolean(card.bound && tokens.some((token) => token.uuid === card.bound.tokenUuid && hiddenOf(token)));
+        // (Its card not posted — refused or failed — once the first use is done: that use stands, settled once; the GM goes on by hand.)
+        const made = await ChatMessage.create({ content: exposureCardHTML(card, { canApply: true }), speaker: message.speaker ?? ChatMessage.getSpeaker({ actor }), ...(secretCard ? { whisper: gms } : {}), flags: { [MODULE_ID]: { [FLAG]: card } } }).catch((error) => {
+            console.error(`${MODULE_ID} | follow-up card`, error);
+            return null;
+        });
+        if (made) {
+            next.results = [...(next.results ?? []), secretCard ? "Its next card is with the GM." : `${saveText(again.plan)}: its card follows.`].slice(-6);
+        } else {
+            next.results = [...(next.results ?? []), `Its next card couldn't be posted: the GM goes on by hand (${saveText(again.plan)}${again.when ? ` each time ${again.when.replace("{user}", state.user.name)}` : ""}).`].slice(-6);
+            await ChatMessage.create({ speaker: message.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: gms, content: `<p><strong>${escapeHTML(state.item.name)}</strong>: its next card couldn't be posted. Go on by hand: ${escapeHTML(saveText(again.plan))}${card.bound ? ` for ${escapeHTML(card.bound.name)} only` : ""}${again.when ? `, each time ${escapeHTML(again.when.replace("{user}", state.user.name))}` : ""}${seconds ? `, for ${again.time ? `${again.time.value} ${again.time.unit}` : `${again.rounds} rounds`}` : ""}.</p>` }).catch(() => null);
+        }
     }
-    return message.update({ content: exposureCardHTML(next, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: next });
+    // (A GM-hidden creature's name kept off a card the players see: "a hidden creature" there, its lines whispered to the GMs.)
+    // (Held to a creature since hidden by the GM: the card goes to the GMs from now on, its names and flags with it.)
+    const secretNow = !message.whisper?.length && Boolean(state.bound) && tokens.some((token) => token.uuid === state.bound.tokenUuid && hiddenOf(token));
+    const shown = message.whisper?.length || secretNow ? next : withHiddenNames(next, tokens);
+    if (shown !== next) await ChatMessage.create({ speaker: message.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: (game.users?.filter?.((one) => one.isGM) ?? []).map((one) => one.id), content: `<p><strong>${escapeHTML(state.item.name)}</strong> (for the GM): ${next.results.filter((line) => !(state.results ?? []).includes(line)).map(escapeHTML).join(" ")}</p>` }).catch(() => null);
+    return message.update({ content: exposureCardHTML(shown, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: shown, ...(secretNow ? { whisper: (game.users?.filter?.((one) => one.isGM) ?? []).map((one) => one.id) } : {}) });
 }
+
+const hiddenOf = (token) => Boolean(token?.hidden ?? token?.document?.hidden);
+// The card with its GM-hidden creatures' names put as "a hidden creature" in its lines.
+function withHiddenNames(state, tokens) {
+    const names = [...new Set(tokens.filter(hiddenOf).map((token) => token.name ?? token.actor?.name).filter(Boolean))];
+    const hide = (line) => names.reduce((text, name) => text.split(name).join("a hidden creature"), String(line));
+    const results = (state.results ?? []).map(hide);
+    return results.some((line, index) => line !== state.results[index]) ? { ...state, results } : state;
+}
+const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 
