@@ -169,15 +169,19 @@ export async function applyBombCard(message, { included = null } = {}) {
     for (const entry of state.splashed.filter((candidate) => candidate.include)) {
         const { token, actor } = await creatureOf(entry);
         if (!actor) continue;
+        // (2026-12-20, Astra's batch 12 review: each creature's own result — one that failed is said to have failed, for the GM to apply by
+        // hand, never also to have taken it; the others' stay recorded, so the card isn't applied twice.)
+        const failed = [];
         for (const part of state.splash) {
             try {
                 const roll = await new DamageRoll(`(${part.total}[splash])[${part.type}]`).evaluate();
                 await actor.applyDamage({ damage: roll, token: token ?? undefined });
             } catch (error) {
-                lines.push(`Couldn't splash ${entry.name}: ${error.message}`);
+                failed.push(`${part.total} ${part.type}`);
+                lines.push(`Couldn't splash ${entry.name} (${error.message}): apply ${part.total} ${part.type} by hand`);
             }
         }
-        lines.push(`${entry.name} takes the splash (${splashText(state.splash)})`);
+        if (failed.length < state.splash.length) lines.push(`${entry.name} takes the splash (${failed.length ? splashText(state.splash.filter((part) => !failed.includes(`${part.total} ${part.type}`))) : splashText(state.splash)})`);
     }
     const row = riderRow(state);
     // (A rider only some creatures take — Ghost Charge's for undead and void healing, Tallow Bomb's for the living: checked.)

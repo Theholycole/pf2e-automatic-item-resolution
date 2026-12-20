@@ -12,6 +12,7 @@
 // - PF2e Effects are made here (their grade, rank and time are the item's); every
 //   other change goes through the ability module's api.live.applyChange.
 
+import { queueOn } from "./serial.js";
 import { zoneSpotOf } from "../src/live/zone-spot.js";
 import { applyEndEarlyCard } from "./end-early.js";
 import { applyDropCard } from "./drop-held.js";
@@ -644,58 +645,96 @@ const spendOf = (state, choices) => state.plan?.spend ?? (state.kind === "cast" 
 // (2026-12-20, Astra's full Item review 6: one Apply at a time per card, from every entry point; the card read again inside — one already
 // applied isn't applied twice.)
 const cardJobs = new Map();
-const queueOn = (jobs, key, work) => {
-    const run = (jobs.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
-    jobs.set(key, run);
-    run.finally(() => { if (jobs.get(key) === run) jobs.delete(key); }).catch(() => {});
-    return run;
-};
-// (And an attempt marked on the card before it applies: one that failed partway — its effects maybe given, its card not updated — isn't
-// applied again without the GM's say.)
+// (And an attempt marked on the card before it applies, read back. 2026-12-20, Astra's batch 12 review: what this client wrote while the card
+// applied is watched through Foundry's own document hooks — this user's writes only —, not an override of the card's update. A card left
+// open with nothing written: nothing landed — the mark cleared, a point given back. Open with writes: uncertain — the mark kept, nothing
+// refunded, the GM told who was written to, and a retry offers "Mark applied" before "Apply again".)
+const WATCHED = ["createItem", "updateItem", "deleteItem", "updateActor", "createActiveEffect", "updateActiveEffect", "deleteActiveEffect", "createToken", "updateToken", "deleteToken", "createActor", "createRegion", "createMeasuredTemplate"];
+function watchWrites() {
+    if (typeof Hooks?.off !== "function") return { stop: () => [] };
+    const seen = [];
+    const ids = WATCHED.map((name) => [name, Hooks.on(name, (document, ...rest) => {
+        if (rest.at(-1) !== game.user.id) return;
+        // (Who was written to: an Item's or effect's actor, a token or actor itself.)
+        const owner = ["Token", "Actor"].includes(document?.documentName) ? document : (document?.parent?.documentName === "Item" ? document.parent.parent : document?.parent) ?? document;
+        seen.push({ hook: name, name: owner?.name ?? document?.name ?? null, uuid: owner?.uuid ?? document?.uuid ?? null });
+    })]);
+    return { stop() { for (const [name, id] of ids) Hooks.off(name, id); return seen; } };
+}
+const landedWords = (landed) => [...new Set((landed ?? []).map((entry) => entry.name).filter(Boolean))].join(", ") || "something";
+const freshCard = (message) => game.messages.get(message.id) ?? message;
+async function markUncertain(message, landed) {
+    const words = landedWords(landed);
+    await freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.uncertain`]: { landed: (landed ?? []).slice(0, 40) } }).catch(() => null);
+    const gms = game.users.filter((user) => user.isGM).map((user) => user.id);
+    await Promise.resolve(ChatMessage.create({ whisper: gms, content: `<p><strong>${escapeHTML(stateOf(freshCard(message))?.item?.name ?? "Item")}</strong>: written to ${escapeHTML(words)}, but its card couldn't record it. Check them; press Apply to mark it applied or apply it again.</p>` })).catch(() => null);
+}
+async function retryChoice(now) {
+    if (!game.user.isGM) return null;
+    const DialogV2 = globalThis.foundry?.applications?.api?.DialogV2;
+    const words = now.uncertain ? landedWords(now.uncertain.landed) : null;
+    const content = `<p>Applying this card failed partway before.${words ? ` Already written to: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}</p>`;
+    if (DialogV2?.wait) return DialogV2.wait({ window: { title: now.item?.name ?? "Item" }, content, buttons: [{ action: "mark", label: "Mark applied", default: true }, { action: "again", label: "Apply again" }, { action: "cancel", label: "Cancel" }], rejectClose: false }).catch(() => null);
+    return (await DialogV2?.confirm?.({ window: { title: now.item?.name ?? "Item" }, content: `${content}<p>Apply it again?</p>` }).catch(() => false)) ? "again" : null;
+}
 const applyByKind = (message, state, choices) => queueOn(cardJobs, message.id, async () => {
-    const fresh = game.messages.get(message.id) ?? message;
+    const fresh = freshCard(message);
     const now = stateOf(fresh) ?? state;
     if (now.status && now.status !== "open") throw new Error("It was already applied.");
     if (now.applying) {
-        const again = game.user.isGM && await foundry.applications?.api?.DialogV2?.confirm?.({ window: { title: now.item?.name ?? "Item" }, content: "<p>Applying this card failed partway before. Some of it may already have been applied — check the creatures. Apply it again?</p>" }).catch(() => false);
-        if (!again) throw new Error("Applying it failed partway before; the GM checks what landed and applies it again if needed.");
+        const choice = await retryChoice(now);
+        if (choice === "mark") {
+            const content = String(fresh.content ?? "").replace(/<footer class="aar-controls"[\s\S]*?<\/footer>/, "") + `<p><em>Marked applied by the GM after a partial attempt.</em></p>`;
+            await fresh.update({ content, [`flags.${MODULE_ID}.${FLAG}.status`]: "applied", [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null });
+            return null;
+        }
+        if (choice !== "again") throw new Error("Applying it failed partway before; the GM checks what landed and applies it again if needed.");
     }
-    await fresh.update({ [`flags.${MODULE_ID}.${FLAG}.applying`]: Date.now() });
-    // (A refusal clears the mark; only a failed write to the card itself — after its effects may have landed — leaves it.)
-    const original = fresh.update;
-    let cardWriteFailed = false;
-    fresh.update = async function (...args) { try { return await original.apply(this, args); } catch (error) { cardWriteFailed = true; throw error; } };
-    const clear = () => (game.messages.get(message.id) ?? fresh).update({ [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null }).catch(() => null);
+    const attempt = globalThis.foundry?.utils?.randomID?.() ?? `${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
+    await fresh.update({ [`flags.${MODULE_ID}.${FLAG}.applying`]: attempt });
+    if (stateOf(freshCard(message))?.applying !== attempt) throw new Error("its card couldn't be marked, so nothing was applied.");
+    const clear = () => freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null, [`flags.${MODULE_ID}.${FLAG}.-=uncertain`]: null }).catch(() => null);
+    const context = { attempt, landed: [] };
     try {
-        const done = await withImmunityGuard(fresh, now, choices, (given) => applyPaid(fresh, now, given));
+        const done = await withImmunityGuard(fresh, now, choices, (given) => applyPaid(fresh, now, given, context));
+        if (stateOf(freshCard(message))?.status === "open" && context.landed.length) {
+            await markUncertain(message, context.landed);
+            throw Object.assign(new Error(`written to ${landedWords(context.landed)}, but its card couldn't record it; the GM checks before it's applied again.`), { reported: true });
+        }
         await clear();
         return done;
     } catch (error) {
-        if (!cardWriteFailed) await clear();
+        if (!context.landed.length) await clear();
+        else if (!error.reported) await markUncertain(message, context.landed);
         throw error;
-    } finally {
-        if (Object.prototype.hasOwnProperty.call(fresh, "update") && fresh.update !== original) { if (Object.getPrototypeOf(fresh)?.update === original) delete fresh.update; else fresh.update = original; }
     }
 });
 const payerJobs = new Map();
+// The card's own work, its writes watched (context.landed).
+const watched = async (context, work) => {
+    const watch = watchWrites();
+    try { return await work(); } finally { context?.landed?.push?.(...watch.stop()); }
+};
 // (And what it gives back, a Mythic Point regained — plan.item.regain, src/compiler/reduce.js: once, after the card applies.)
-const applyPaid = async (message, state, choices) => {
+const applyPaid = async (message, state, choices, context = null) => {
     const spend = state.spent ? null : spendOf(state, choices);
     const regain = state.regained ? null : state.plan?.item?.regain ?? null;
-    if (!spend && !regain) return APPLY[state.kind](message, choices);
+    if (!spend && !regain) return watched(context, () => APPLY[state.kind](message, choices));
     const payer = await fromUuid(state.user?.actorUuid ?? "").catch(() => null);
     const name = state.item?.name ?? "The item";
-    // (Full review 7: one paid use at a time per payer across cards; a point cost reserved and read back before it applies, given back if
-    // the card then did nothing or failed.)
+    // (Full review 7: one paid use at a time per payer across cards; a point cost reserved and read back before it applies, given back
+    // only if nothing landed — batch 12: a card left open with writes keeps the point spent.)
     return queueOn(payerJobs, payer?.uuid ?? "none", async () => {
     if (spend) checkSpend(payer, spend, name);
     const points = spend && !spend.spellSlot ? await reserveSpend(payer, spend, name) : null;
     const before = JSON.stringify(stateOf(message));
+    const landedBefore = context?.landed?.length ?? 0;
+    const landedNow = () => (context?.landed?.length ?? 0) > landedBefore;
     let done;
-    try { done = await APPLY[state.kind](message, choices); }
-    catch (error) { if (points) await refundSpend(payer, points, name); throw error; }
+    try { done = await watched(context, () => APPLY[state.kind](message, choices)); }
+    catch (error) { if (points && !landedNow()) await refundSpend(payer, points, name); throw error; }
     const now = game.messages.get(message.id) ?? message;
-    if (JSON.stringify(stateOf(now)) === before) { if (points) await refundSpend(payer, points, name); return done; }
+    if (JSON.stringify(stateOf(now)) === before && !landedNow()) { if (points) await refundSpend(payer, points, name); return done; }
     if (spend && !points) await paySpend(payer, spend, name);
     if (regain) await payRegain(payer, regain, name);
     await now.update({ ...(spend ? { [`flags.${MODULE_ID}.${FLAG}.spent`]: true } : {}), ...(regain ? { [`flags.${MODULE_ID}.${FLAG}.regained`]: true } : {}) });
@@ -1080,7 +1119,9 @@ async function applyCard(message, { drinker = null, ceremony = false, resistType
         const there = fed.tokenUuid ? await fromUuid(fed.tokenUuid).catch(() => null) : null;
         const from = state.user?.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null;
         if (!there) throw new Error(`${fed.name} isn't there any more — pick who drinks it again.`);
-        if (from && !(tokenDistance(from, there) <= 5)) throw new Error(`${fed.name} is no longer within 5 feet of ${state.user.name} — pick a creature in reach.`);
+        // (Batch 12: its user's token too — feeding another needs both there to measure.)
+        if (!from) throw new Error(`${state.user?.name ?? "Its user"}'s token isn't there — feeding ${fed.name} needs both on the scene.`);
+        if (!(tokenDistance(from, there) <= 5)) throw new Error(`${fed.name} is no longer within 5 feet of ${state.user.name} — pick a creature in reach.`);
     }
     // (Granted to allies: each creature the presser targets in turn, as the drinker — Warpipes' Effect on each.)
     const allies = state.plan.item?.recipient === "targets" ? await targetedCreatures(targets) : null;

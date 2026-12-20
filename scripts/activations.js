@@ -4,6 +4,7 @@
 // (scripts/live.js postCardFor: the item card, a save at the targets, a cast, a zone, a Focus Point…) and count its use
 // against its frequency on the item (flag activationUses); over it, the GM gets a whispered warning, not a refusal.
 
+import { queueOn } from "./serial.js";
 import { activationButtonsHTML, frequencyText, overLimit, perWord, rechargeLeft, rechargeSeconds, usesNow, waitText, withUse } from "../src/live/activations-card.js";
 import { handlesPermanent } from "../src/compiler/permanent.js";
 import { etchedKeys, isRuneItem } from "../src/compiler/runes.js";
@@ -112,10 +113,7 @@ async function endPrevious(effectName, item) {
 // (Full review standards 2: one activation at a time per item — its uses read inside — so simultaneous ones are each counted and warned.)
 const activating = new Map();
 export function activate(itemUuid, index, userId = game.user.id) {
-    const run = (activating.get(itemUuid) ?? Promise.resolve()).catch(() => {}).then(() => activateNow(itemUuid, index, userId));
-    activating.set(itemUuid, run);
-    run.finally(() => { if (activating.get(itemUuid) === run) activating.delete(itemUuid); }).catch(() => {});
-    return run;
+    return queueOn(activating, itemUuid, () => activateNow(itemUuid, index, userId));
 }
 async function activateNow(itemUuid, index, userId) {
     const item = await fromUuid(itemUuid).catch(() => null);

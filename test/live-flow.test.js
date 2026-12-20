@@ -209,3 +209,18 @@ test("the live checks' case names are each used once (an object literal's later 
     assert.deepEqual(twice, []);
     assert.ok(names.length > 200, `the cases read (${names.length})`);
 });
+
+// (2026-12-20, Astra's batch 12 review 3, its gone.mjs: the feeder's own token gone after the card was posted — feeding another needs both.)
+test("a potion fed to an ally: refused when its user's token is gone", async () => {
+    const elixir = foundry.giveItem(valeros, source("Elixir of Life (Minor)"));
+    const card = cardAfter(await use(valeros, elixir, { roll: 4 }));
+    const healedBefore = kyra.healed.length;
+    const lookup = globalThis.fromUuid;
+    globalThis.fromUuid = async (uuid) => (uuid === valeros.token.uuid ? null : lookup(uuid));
+    try {
+        await foundry.socket(SOCKET)({ action: "apply", messageId: card.id, drinker: 1, userId: "gm" });
+        await settle();
+    } finally { globalThis.fromUuid = lookup; }
+    assert.equal(kyra.healed.length, healedBefore, "no healing without its user there");
+    assert.equal(stateOf(card).status, "open");
+});

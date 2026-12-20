@@ -21,3 +21,12 @@ export function serially(key, task) {
     });
     return run;
 }
+
+// (Batch 12, Astra's standards 3: the one queue for keyed jobs, each caller with its own map — an item's activations, a card's Apply, a
+// payer's points: each job waits for the one before it under the same key; the map forgets a key once its last job settles.)
+export function queueOn(jobs, key, work) {
+    const run = (jobs.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+    jobs.set(key, run);
+    run.finally(() => { if (jobs.get(key) === run) jobs.delete(key); }).catch(() => {});
+    return run;
+}

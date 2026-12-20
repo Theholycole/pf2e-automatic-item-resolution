@@ -30,6 +30,8 @@ const mergeInto = (target, value) => {
 export function createFakeFoundry() {
     let madeCount = 0;
     const hooks = new Map();
+    // (A document write's hook, as Foundry fires it on the writing client: its last argument the user who wrote.)
+    const fire = (name, document, ...rest) => { for (const handler of hooks.get(name) ?? []) { try { handler(document, ...rest, current?.id); } catch {} } };
     const documents = new Map();
     const messages = [];
     const sockets = new Map();
@@ -134,6 +136,7 @@ export function createFakeFoundry() {
                 this.conditions.set(slug, (this.conditions.get(slug) ?? 0) + 1);
             },
             async applyDamage({ damage, token }) {
+                fire("updateActor", this, {}, {});
                 this.healed.push({ damage: typeof damage === "number" ? damage : damage.formula, token: token?.uuid ?? null });
                 const hp = this.system.attributes.hp;
                 const amount = typeof damage === "number" ? damage : Number(damage.total) || 0;
@@ -153,9 +156,11 @@ export function createFakeFoundry() {
                     });
                 }
                 this.created.push(...made);
+                for (const entry of made) fire("createItem", { ...entry, parent: this }, {});
                 return made;
             },
             async deleteEmbeddedDocuments(type, ids) {
+                for (const id of ids) fire("deleteItem", { id, parent: this }, {});
                 this.deleted = [...(this.deleted ?? []), ...ids];
                 this.created = this.created.filter((entry) => !ids.includes(entry.id));
                 return ids;
@@ -243,6 +248,7 @@ export function createFakeFoundry() {
     const ability = { live: {
         applyChange: async (change, state) => {
             applied.push({ change, state });
+            fire("updateActor", { documentName: "Actor", name: `change ${change.op}`, uuid: `change.${change.target}` }, {}, {});
             return `ability applied ${change.op}`;
         },
         // The ability module's save card (asked for batch 2): recorded.
@@ -261,8 +267,10 @@ export function createFakeFoundry() {
 
     const globals = {
         Hooks: {
-            on: (name, handler) => hooks.set(name, [...(hooks.get(name) ?? []), handler]),
-            once: (name, handler) => hooks.set(name, [...(hooks.get(name) ?? []), handler])
+            on: (name, handler) => { hooks.set(name, [...(hooks.get(name) ?? []), handler]); return handler; },
+            once: (name, handler) => { hooks.set(name, [...(hooks.get(name) ?? []), handler]); return handler; },
+            // (Batch 12: off by the id on returned — the handler itself here — and Foundry's document hooks fired by the doubles' writes.)
+            off: (name, id) => hooks.set(name, (hooks.get(name) ?? []).filter((handler) => handler !== id))
         },
         game: {
             get user() {

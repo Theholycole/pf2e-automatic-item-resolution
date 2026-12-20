@@ -258,3 +258,26 @@ test("a cloud a bomb leaves around its target (Silver Orb): the ability module's
         delete foundry.ability.live.startZone;
     }
 });
+
+// (2026-12-20, Astra's batch 12 review 1: a second splash recipient throws after the first was damaged — the card records each creature's
+// result, the failed one for the GM by hand and never as splashed; pressing Apply again damages nobody twice.)
+test("a splash that throws on its second creature: the first recorded, the second said to have failed, no second damage", async () => {
+    const bomb = foundry.giveItem(alchemist, source("Bottled Lightning (Lesser)"));
+    const card = cardAfter(await damage(bomb, { outcome: "success" }));
+    kyra.healed.length = 0; boss.healed.length = 0;
+    const original = boss.applyDamage;
+    boss.applyDamage = async () => { throw new Error("boss write failed"); };
+    try {
+        await foundry.socket(SOCKET)({ action: "apply", messageId: card.id, included: [0, 1], userId: "gm" });
+        await settle();
+    } finally { boss.applyDamage = original; }
+    const results = stateOf(card).results;
+    assert.equal(kyra.healed.length, 1, "the first creature's splash landed");
+    assert.ok(results.includes("Kyra takes the splash (1 electricity)"), results.join(" | "));
+    assert.ok(results.some((line) => /Couldn't splash Goblin Boss .*by hand/.test(line)), results.join(" | "));
+    assert.ok(!results.includes("Goblin Boss takes the splash (1 electricity)"), "no false receipt");
+    await foundry.socket(SOCKET)({ action: "apply", messageId: card.id, included: [0, 1], userId: "gm" });
+    await settle();
+    assert.equal(kyra.healed.length, 1, "not damaged twice");
+    assert.equal(boss.healed.length, 0);
+});
