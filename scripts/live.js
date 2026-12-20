@@ -663,49 +663,70 @@ function watchWrites() {
 }
 const landedWords = (landed) => [...new Set((landed ?? []).map((entry) => entry.name).filter(Boolean))].join(", ") || "something";
 const freshCard = (message) => game.messages.get(message.id) ?? message;
-async function markUncertain(message, landed) {
+// (Batch 13: who was written to goes to the GMs alone — a whisper whose id the card keeps, never the names on the card. What it held — a
+// point reserved for it — is on the card as the amount only, kept spent until the GM decides. Writes are this client's during the card's
+// work, so another write in that moment counts too: that errs toward asking the GM, never toward a silent refund or a second application.)
+async function markUncertain(message, landed, held = null) {
     const words = landedWords(landed);
-    await freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.uncertain`]: { landed: (landed ?? []).slice(0, 40) } }).catch(() => null);
     const gms = game.users.filter((user) => user.isGM).map((user) => user.id);
-    await Promise.resolve(ChatMessage.create({ whisper: gms, content: `<p><strong>${escapeHTML(stateOf(freshCard(message))?.item?.name ?? "Item")}</strong>: written to ${escapeHTML(words)}, but its card couldn't record it. Check them; press Apply to mark it applied or apply it again.</p>` })).catch(() => null);
+    const note = await Promise.resolve(ChatMessage.create({ whisper: gms, content: `<p><strong>${escapeHTML(stateOf(freshCard(message))?.item?.name ?? "Item")}</strong>: written to ${escapeHTML(words)} while it applied, but its card couldn't record it. Check them; press Apply to mark it applied, apply it again, or say nothing landed.</p>`, flags: { [MODULE_ID]: { uncertainOf: message.id, landed: (landed ?? []).slice(0, 40) } } })).catch(() => null);
+    await Promise.resolve(freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.uncertain`]: { count: (landed ?? []).length, ...(note?.id ? { noteId: note.id } : {}), ...(held ? { held } : {}) }, ...(held ? { [`flags.${MODULE_ID}.${FLAG}.spent`]: true } : {}) })).catch(() => null);
 }
 async function retryChoice(now) {
     if (!game.user.isGM) return null;
     const DialogV2 = globalThis.foundry?.applications?.api?.DialogV2;
-    const words = now.uncertain ? landedWords(now.uncertain.landed) : null;
-    const content = `<p>Applying this card failed partway before.${words ? ` Already written to: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}</p>`;
-    if (DialogV2?.wait) return DialogV2.wait({ window: { title: now.item?.name ?? "Item" }, content, buttons: [{ action: "mark", label: "Mark applied", default: true }, { action: "again", label: "Apply again" }, { action: "cancel", label: "Cancel" }], rejectClose: false }).catch(() => null);
+    const landed = now.uncertain?.noteId ? game.messages.get(now.uncertain.noteId)?.flags?.[MODULE_ID]?.landed : null;
+    const words = landed ? landedWords(landed) : null;
+    const content = `<p>Applying this card failed partway before.${words ? ` Written to while it applied: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}</p>`;
+    if (DialogV2?.wait) return DialogV2.wait({ window: { title: now.item?.name ?? "Item" }, content, buttons: [{ action: "mark", label: "Mark applied", default: true }, { action: "again", label: "Apply again" }, ...(now.uncertain ? [{ action: "none", label: "Nothing landed" }] : []), { action: "cancel", label: "Cancel" }], rejectClose: false }).catch(() => null);
     return (await DialogV2?.confirm?.({ window: { title: now.item?.name ?? "Item" }, content: `${content}<p>Apply it again?</p>` }).catch(() => false)) ? "again" : null;
 }
-const applyByKind = (message, state, choices) => queueOn(cardJobs, message.id, async () => {
+const PARTLY = "it may have partly applied, but its card couldn't record it; the GM checks before it's applied again.";
+const applyByKind = (message, state, choices, requester = game.user) => queueOn(cardJobs, message.id, async () => {
     const fresh = freshCard(message);
     const now = stateOf(fresh) ?? state;
     if (now.status && now.status !== "open") throw new Error("It was already applied.");
+    // (Batch 13: a card that applied partway before — only a GM's own press, on that GM's screen, decides; anyone else is told so.)
     if (now.applying) {
+        if (!requester?.isGM || requester.id !== game.user.id) throw new Error("Applying it failed partway before; a GM checks what landed and presses Apply to decide.");
         const choice = await retryChoice(now);
+        const flag = `flags.${MODULE_ID}.${FLAG}`;
         if (choice === "mark") {
             const content = String(fresh.content ?? "").replace(/<footer class="aar-controls"[\s\S]*?<\/footer>/, "") + `<p><em>Marked applied by the GM after a partial attempt.</em></p>`;
-            await fresh.update({ content, [`flags.${MODULE_ID}.${FLAG}.status`]: "applied", [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null });
+            await Promise.resolve(fresh.update({ content, [`${flag}.status`]: "applied", [`${flag}.-=applying`]: null })).catch(() => null);
+            if (stateOf(freshCard(message))?.status !== "applied") throw new Error("its card couldn't be marked applied; nothing changed — try again.");
+            return null;
+        }
+        if (choice === "none") {
+            const held = now.uncertain?.held ?? null;
+            await Promise.resolve(fresh.update({ [`${flag}.-=applying`]: null, [`${flag}.-=uncertain`]: null, ...(held ? { [`${flag}.-=spent`]: null } : {}) })).catch(() => null);
+            const after = stateOf(freshCard(message));
+            if (after?.applying || after?.uncertain) throw new Error("its card couldn't be reopened; nothing changed — try again.");
+            if (held) await refundSpend(await fromUuid(held.payer).catch(() => null), held.points, now.item?.name ?? "The item");
             return null;
         }
         if (choice !== "again") throw new Error("Applying it failed partway before; the GM checks what landed and applies it again if needed.");
     }
+    // (A retry that fails with nothing written puts the earlier attempt's record back as it was — its mark, its uncertain record, its point.)
+    const prior = now.applying ? { applying: now.applying, ...(now.uncertain ? { uncertain: now.uncertain } : {}) } : null;
     const attempt = globalThis.foundry?.utils?.randomID?.() ?? `${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
     await fresh.update({ [`flags.${MODULE_ID}.${FLAG}.applying`]: attempt });
     if (stateOf(freshCard(message))?.applying !== attempt) throw new Error("its card couldn't be marked, so nothing was applied.");
-    const clear = () => freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null, [`flags.${MODULE_ID}.${FLAG}.-=uncertain`]: null }).catch(() => null);
-    const context = { attempt, landed: [] };
+    const clear = () => freshCard(message).update(prior ? { [`flags.${MODULE_ID}.${FLAG}.applying`]: prior.applying } : { [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null, [`flags.${MODULE_ID}.${FLAG}.-=uncertain`]: null }).catch(() => null);
+    const context = { attempt, landed: [], held: null };
     try {
         const done = await withImmunityGuard(fresh, now, choices, (given) => applyPaid(fresh, now, given, context));
         if (stateOf(freshCard(message))?.status === "open" && context.landed.length) {
-            await markUncertain(message, context.landed);
-            throw Object.assign(new Error(`written to ${landedWords(context.landed)}, but its card couldn't record it; the GM checks before it's applied again.`), { reported: true });
+            await markUncertain(message, context.landed, context.held ?? now.uncertain?.held ?? null);
+            throw Object.assign(new Error(PARTLY), { reported: true });
         }
-        await clear();
+        // (Applied: both records go; still open with nothing written: the earlier attempt's put back.)
+        if (prior && stateOf(freshCard(message))?.status !== "open") await freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null, [`flags.${MODULE_ID}.${FLAG}.-=uncertain`]: null }).catch(() => null);
+        else await clear();
         return done;
     } catch (error) {
         if (!context.landed.length) await clear();
-        else if (!error.reported) await markUncertain(message, context.landed);
+        else if (!error.reported) { await markUncertain(message, context.landed, context.held ?? now.uncertain?.held ?? null); throw Object.assign(new Error(PARTLY), { cause: error }); }
         throw error;
     }
 });
@@ -732,7 +753,11 @@ const applyPaid = async (message, state, choices, context = null) => {
     const landedNow = () => (context?.landed?.length ?? 0) > landedBefore;
     let done;
     try { done = await watched(context, () => APPLY[state.kind](message, choices)); }
-    catch (error) { if (points && !landedNow()) await refundSpend(payer, points, name); throw error; }
+    catch (error) {
+        if (points && !landedNow()) await refundSpend(payer, points, name);
+        else if (points && context) context.held = { payer: payer.uuid, points };
+        throw error;
+    }
     const now = game.messages.get(message.id) ?? message;
     if (JSON.stringify(stateOf(now)) === before && !landedNow()) { if (points) await refundSpend(payer, points, name); return done; }
     if (spend && !points) await paySpend(payer, spend, name);
@@ -805,7 +830,7 @@ function wireCard(message, html) {
                 }
             }
             if (((state.kind === "expose" && !state.own) || (state.kind === "cast" && needsTargets(state.plan, state.plan.choices?.[choices.choice ?? state.choice ?? 0])) || (state.kind === "item-action" && state.plan?.action?.targeted) || (state.kind === "reroll" && state.plan?.reroll?.who === "companion") || (state.kind === "fortune" && state.plan?.bonus?.recipient === "target")) && !choices.targets?.length) throw new Error("Target the creatures first.");
-            if (isActiveGM()) await applyByKind(message, state, choices);
+            if (isActiveGM()) await applyByKind(message, state, choices, game.user);
             else if (!game.users.activeGM) throw new Error("No GM is connected to apply it.");
             else game.socket.emit(SOCKET, { action: "apply", messageId: message.id, ...choices, userId: game.user.id });
         } catch (error) {
@@ -869,7 +894,7 @@ async function onRequest(data) {
         : state.kind === "fortune" ? { targets: Array.isArray(data.targets) ? data.targets.map(String) : [] }
         : state.kind === "counteract" ? { drinker: Number.isInteger(data.drinker) ? data.drinker : null, rows: Array.isArray(data.rows) ? data.rows.map((row) => ({ ticked: Boolean(row?.ticked), dc: row?.dc ?? null, rank: row?.rank ?? null, outright: Boolean(row?.outright) })) : null, ...(data.ownRank !== undefined ? { ownRank: data.ownRank === null ? null : String(data.ownRank) } : {}), ...(data.amount !== undefined ? { amount: data.amount === null ? null : String(data.amount), targets: Array.isArray(data.targets) ? data.targets.map(String) : [] } : {}) }
         : { drinker: data.drinker, ceremony: Boolean(data.ceremony), resistType: Number.isInteger(data.resistType) ? data.resistType : null, recoveryType: Number.isInteger(data.recoveryType) ? data.recoveryType : null, reduceChoice: Number.isInteger(data.reduceChoice) ? data.reduceChoice : null, runeWeapon: Number.isInteger(data.runeWeapon) ? data.runeWeapon : null, runeChoice: Number.isInteger(data.runeChoice) ? data.runeChoice : null, skillPick: Number.isInteger(data.skillPick) ? data.skillPick : null, installedPick: Number.isInteger(data.installedPick) ? data.installedPick : null, potionPick: Number.isInteger(data.potionPick) ? data.potionPick : null, ...(data.amount !== undefined && data.amount !== null ? { amount: String(data.amount) } : {}), targets: Array.isArray(data.targets) ? data.targets.map(String) : [] };
-    await applyByKind(message, state, choices).catch((error) => {
+    await applyByKind(message, state, choices, sender).catch((error) => {
         ui.notifications.error(`${state.item.name}: ${error.message}`);
         throw new Error(String(error.message).startsWith(`${state.item.name}:`) ? error.message : `${state.item.name}: ${error.message}`);
     });
