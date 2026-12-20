@@ -75,8 +75,14 @@ test("Boreal Mint (each grade): its Secondary Effect's cone save on the ways car
 });
 
 test("Volatile Vial: hazardous fire placed within 20 feet for a minute, its damage on moving in and at a turn's start by the item's own level rules; from 12th its user picks the area on the ways card", () => {
-    const doc = thirdParty(ALCHEMISTS, "Volatile Vial");
-    if (!doc) return;
+    const vial = thirdParty(ALCHEMISTS, "Volatile Vial");
+    if (!vial) return;
+    // (Alchemists+ 1.0.3 keeps the grades on the feat that grants the vial, Chemical Poliorcetica: its owner's, as live play passes them.)
+    const ownRules = (vial.system.rules ?? []).some((rule) => rule.key === "ItemAlteration");
+    const feat = ownRules ? null : thirdParty(ALCHEMISTS, "Chemical Poliorcetica");
+    assert.ok(ownRules || feat, "the grades are on the vial or on Chemical Poliorcetica");
+    const doc = ownRules ? vial : { ...vial, ownerAlterations: feat.system.rules.filter((rule) => rule.key === "ItemAlteration" && rule.property === "description") };
+    if (!ownRules) assert.equal(compileActivations(vial, options)[0].plan.noteOnly, true, "without its owner's grades, the vial is a note");
     const [plan] = compileActivations(doc, options).map((entry) => entry.plan);
     assert.ok(done(plan));
     assert.deepEqual([plan.builtin, plan.zone.area, plan.zone.centre, plan.zone.range, plan.zone.lasts.value, plan.zone.lasts.unit, plan.zone.hazard, plan.zone.damage], ["zone", { type: "square", value: 5 }, "placed", 20, 1, "minutes", { formulas: ["2[fire]"] }, [{ when: "start", formulas: ["2[fire]"] }]]);
@@ -258,4 +264,11 @@ test("Sea Dragon Figurehead: Tempest Roar's zone round the ship, as far out as t
     assert.deepEqual([vehicleLength(ship), vehicleLength(boat, { gridDistance: 5 })], [30, 10]);
     assert.deepEqual(vehicleZone(roar.zone, ship, { gridDistance: 5 }).area, { type: "emanation", value: 30 });
     assert.equal(vehicleZone(roar.zone, ship).centre, "self");
+});
+
+test("live play passes the owner's description ItemAlterations (Chemical Poliorcetica's vial grades) to the compiler", async () => {
+    const { ownerOf } = await import("../scripts/foundry.js");
+    const alteration = { key: "ItemAlteration", itemType: "weapon", mode: "add", predicate: ["item:slug:versatile-vial", { lte: ["item:level", 3] }], property: "description", value: [{ text: "The hazardous terrain deals @Damage[2[fire]] damage in a single 5-foot space." }] };
+    const actor = { level: 1, system: { abilities: {} }, itemTypes: { feat: [{ slug: "chemical-poliorcetica" }] }, items: [{ system: { rules: [{ key: "ActiveEffectLike" }, alteration, { key: "ItemAlteration", property: "traits" }] } }] };
+    assert.deepEqual(ownerOf(actor).ownerAlterations, [alteration]);
 });

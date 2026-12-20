@@ -1,0 +1,5 @@
+
+## 12-20: suite review batch 1 (Astra)
+- **Test imports.** Four tests imported the spell module from ../../pf2e-automatic-resolution, the folder name Foundry installs it under. A plain clone is named pf2e-automatic-spell-resolution, so in ~/sim-stand they found nothing; three of them quietly ran without the spell module's claims. test/support/siblings.mjs now finds either folder and fails loudly if neither is there.
+- **Volatile Vial.** Alchemists+ 1.0.3 moved the vial's grade rules (2/4/8/12 fire, the bursts from 12th) from the vial to the feat that grants it, Chemical Poliorcetica. The compiler read only the vial's own rules, so with 1.0.3 the vial was a note, in the test and in live play. Live play now passes the owner's description ItemAlterations (ownerOf → ownerAlterations); the reader takes those too, matching each rule's item:slug. The test builds the owner the same way. The assertions are unchanged, plus one: without the owner's grades the vial is a note.
+- **Lesson:** when a third-party fixture changes upstream, trace the document diff before touching code or assertions. Rules can move between items.

@@ -7,13 +7,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { readDocuments } from "../../pf2e-automatic-ability-resolution/tools/leveldb.mjs";
-import { compileAbility } from "../../pf2e-automatic-resolution/src/compiler/index.js";
 import { resolveSaveSync } from "../../pf2e-resolution-core/src/families/save.js";
 import { fakeFoundry, settle } from "./support/fake-foundry.mjs";
 import { compileItem } from "../src/compiler/index.js";
 import { GENERIC_SPELLGUN, descriptionFor, isPending, loadedPlan, loadedUpdate, pickable, spellgunFromSpell, withRankResolved } from "../src/compiler/generic-spellgun.js";
 import { GUN_STAFF, firearmProblem, gunStaffName, gunStaffUpdate, isBaseFirearm, isPending as gunStaffPending, isStaff } from "../src/compiler/gun-staff.js";
 import { routeOf } from "../src/live/route.js";
+import { spellModule } from "./support/siblings.mjs";
+const { compileAbility } = await spellModule("src/compiler/index.js");
 
 const MODULE_ID = "pf2e-automatic-item-resolution";
 const SOCKET = `module.${MODULE_ID}`;

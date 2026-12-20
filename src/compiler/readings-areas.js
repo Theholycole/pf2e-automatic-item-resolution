@@ -63,10 +63,15 @@ function mintSecondary(plan, { item, html, options }) {
 // 10-foot burst too from 18th): its level's, a way of the ways card for each area its user may pick.
 const VIAL = [/^The\s+volatility of the vial\b.*\bhazardous fire at an area\s+within (\d+) feet\b.*\.$/, /^Creatures that\s+begin their turn\b.*\bpass through its\s+space take damage\.$/, /^The hazardous terrain\s+lasts for (\d+) (minutes?|rounds?)\.$/];
 const levelFits = (predicate, level) => (predicate ?? []).every((term) => (typeof term === "string" ? true : term?.lte ? level <= Number(term.lte[1]) : term?.gte ? level >= Number(term.gte[1]) : true));
+// (A rule's item:slug terms must name this item.)
+const slugFits = (predicate, slug) => (predicate ?? []).every((term) => typeof term !== "string" || !term.startsWith("item:slug:") || term === `item:slug:${slug}`);
 function vialCard([thrown, , lasts], _plan, { item, info, base }) {
     const level = Number(info?.level) || 0;
-    // (At 18th both the 12th-to-18th and the 18th-and-up rules fit: the higher, its last.)
-    const rule = (item?.system?.rules ?? []).filter((entry) => entry.key === "ItemAlteration" && entry.property === "description" && levelFits(entry.predicate, level)).pop();
+    // (Alchemists+ 1.0.1 kept the rules on the vial; 1.0.3 moved them to the feat that grants it, Chemical Poliorcetica, where they alter the
+    // owner's versatile vials: the owner's, as live play passes them in ownerAlterations, src/compiler/permanent.js's callers.)
+    const rules = [...(item?.system?.rules ?? []), ...(item?.ownerAlterations ?? [])];
+    // (At 18th both the 12th-to-18th and the 18th-and-up rules of 1.0.1 fit: the higher, its last.)
+    const rule = rules.filter((entry) => entry?.key === "ItemAlteration" && entry.property === "description" && levelFits(entry.predicate, level) && slugFits(entry.predicate, item?.system?.slug)).pop();
     const words = String(rule?.value?.[0]?.text ?? "");
     const damage = /@Damage\[(\d+)\[(\w+)\]\]/.exec(words);
     if (!damage) return null;

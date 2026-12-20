@@ -5,6 +5,7 @@ import { readDocuments } from "../../pf2e-automatic-ability-resolution/tools/lev
 import { CORE_FAMILIES, createRegistry } from "../../pf2e-resolution-core/src/index.js";
 import { spellEffectIndex } from "../src/compiler/index.js";
 import { compileActivations, handlesPermanent, readFrequency, splitActivations } from "../src/compiler/permanent.js";
+import { spellModule } from "./support/siblings.mjs";
 
 const PACKS = `${process.env.HOME}/.local/share/FoundryVTT/Data/systems/pf2e/packs`;
 const equipment = readDocuments(path.join(PACKS, "equipment")).filter((doc) => doc.collection === "items");
@@ -76,7 +77,7 @@ test("an activation's row: not a condition only to some, not a random table's, n
 });
 
 test("the spell module's claims, when given: what it acts on is left to it; without them, nothing changes", async (t) => {
-    const claims = await import("../../pf2e-automatic-resolution/src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
+    const claims = await spellModule("src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
     if (!claims) return t.skip("the spell module's tree isn't next to this one");
     const { handlesItem } = await import("../src/compiler/index.js");
     const blade = item("Searing Blade");

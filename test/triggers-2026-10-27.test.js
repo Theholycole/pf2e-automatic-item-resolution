@@ -10,6 +10,7 @@ import { compileItem, spellIndex } from "../src/compiler/index.js";
 import { compileActivations } from "../src/compiler/permanent.js";
 import { strikeLines } from "../src/live/strike-card.js";
 import { routeOf } from "../src/live/route.js";
+import { spellModule } from "./support/siblings.mjs";
 
 const MODULE_ID = "pf2e-automatic-item-resolution";
 const SOCKET = `module.${MODULE_ID}`;
@@ -17,7 +18,7 @@ const PACKS = `${process.env.HOME}/.local/share/FoundryVTT/Data/systems/pf2e/pac
 const documents = (pack) => readDocuments(path.join(PACKS, pack)).filter((doc) => doc.collection === "items");
 const equipment = documents("equipment");
 // (The spell module's claims, as live play and tools/needs.mjs pass them: an item it doesn't cast is the item module's.)
-const claims = await import("../../pf2e-automatic-resolution/src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
+const claims = await spellModule("src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
 const options = { spells: spellIndex(documents("spells")), ...(claims ? { claims } : {}) };
 const source = (name) => equipment.find((doc) => doc.name === name);
 const item = (name) => ({ ...source(name), ownerLevel: Number(source(name).system.level?.value) || 1 });
