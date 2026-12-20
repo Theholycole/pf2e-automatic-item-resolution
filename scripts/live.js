@@ -76,7 +76,7 @@ import { applyTakeCard, postTakeCard } from "./take.js";
 import { applyFeatUseCard, postFeatUseCard } from "./feat-uses.js";
 import { applyBondCard, postBondCard } from "./bonds.js";
 import { applyFoundCard, postFoundCard } from "./found.js";
-import { checkSpend, payRegain, paySpend } from "./spend.js";
+import { checkSpend, payRegain, paySpend, refundSpend, reserveSpend } from "./spend.js";
 import { placeLight } from "./placed-light.js";
 import { readProficiencyRequirement, requirementWarning } from "../src/compiler/requirement.js";
 import { gateMet } from "../src/compiler/strike-gate.js";
@@ -180,7 +180,18 @@ export function setUpLivePlay({ compileItem, compileActivations = null, claims =
     game.socket.on(SOCKET, (data) => {
         // (A creature its user picks, asked of their client and answered: scripts/creature-pick.js, 2026-10-27.)
         if (answerPick(data)) return;
-        if (isActiveGM()) onRequest(data).catch((error) => console.error(`${MODULE_ID} | ${data?.action}`, error));
+        // (2026-12-20, Astra's full Item review 10: the GM's answer to this client's own Apply — its error said here, the button back.)
+        if (data?.action === "apply-result") {
+            if (data.userId !== game.user.id) return;
+            if (data.error) ui.notifications.error(data.error);
+            const button = document.querySelector(`[data-message-id="${data.messageId}"] [data-air-action='apply']`);
+            if (button && data.error) button.disabled = false;
+            return;
+        }
+        if (isActiveGM()) onRequest(data).catch((error) => {
+            console.error(`${MODULE_ID} | ${data?.action}`, error);
+            if (data?.action === "apply" && data.userId && data.userId !== game.user.id) game.socket.emit(SOCKET, { action: "apply-result", userId: data.userId, messageId: data.messageId, error: String(error?.message ?? error) });
+        });
     });
     // The chat log drew the messages already there before "ready".
     for (const element of document.querySelectorAll("[data-message-id]")) {
@@ -292,7 +303,13 @@ async function triggeringMissFormula(actor) {
 
 // (A consumable's after PF2e's Use; a permanent item's activation from its button on the sheet, scripts/activations.js.)
 // (userId: who used it, when no message says — a sheet's Activate: scripts/activations.js.)
-export async function postCardFor({ message, plan, used, actor, token, origin = {}, userId = null }) {
+// (2026-12-20, Astra's full Item review 8: what was taken to post it — Conflagration Club's charges — put back if posting the card fails.)
+export async function postCardFor(args) {
+    const rollback = [];
+    try { return await postCardNow(args, rollback); }
+    catch (error) { for (const undo of rollback.reverse()) await Promise.resolve().then(undo).catch(() => null); throw error; }
+}
+async function postCardNow({ message, plan, used, actor, token, origin = {}, userId = null }, rollback = []) {
     // (Its moves with ability 0.9.2's hook and moveFrom, else as read before: scripts/placed-moves.js.)
     plan = forAbility(plan);
     // (An impeccable item, one Philosopher's Extractor made: its rolls at their maximum, its times doubled, no drawback — src/live/craft-card.js.)
@@ -305,7 +322,9 @@ export async function postCardFor({ message, plan, used, actor, token, origin = 
         const charged = withCharges(plan, holder?.getFlag?.(MODULE_ID, "charges"));
         if (charged) {
             plan = charged;
+            const had = structuredClone(holder.getFlag(MODULE_ID, "charges") ?? null);
             await holder.setFlag(MODULE_ID, "charges", { count: 0, type: null });
+            rollback.push(() => holder.setFlag(MODULE_ID, "charges", had));
         }
     }
     // (Or the Strike that just missed its user, sent back with its own damage — Turnabout Shield's: the attacker's PF2e formula for it.)
@@ -621,7 +640,43 @@ const APPLY = {
 // the card applies, refused without one, and spent once it has — once per card, whatever its steps. A cast's chosen spell's own, a mythic one.)
 const spendOf = (state, choices) => state.plan?.spend ?? (state.kind === "cast" ? state.plan?.choices?.[Number.isInteger(choices?.choice) ? choices.choice : state.choice ?? 0]?.spend ?? null : null);
 // (A temporary immunity after its use, scripts/immunity.js: the immune refused, the rest given its Effect once applied.)
-const applyByKind = (message, state, choices) => withImmunityGuard(message, state, choices, (given) => applyPaid(message, state, given));
+// (2026-12-20, Astra's full Item review 6: one Apply at a time per card, from every entry point; the card read again inside — one already
+// applied isn't applied twice.)
+const cardJobs = new Map();
+const queueOn = (jobs, key, work) => {
+    const run = (jobs.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+    jobs.set(key, run);
+    run.finally(() => { if (jobs.get(key) === run) jobs.delete(key); }).catch(() => {});
+    return run;
+};
+// (And an attempt marked on the card before it applies: one that failed partway — its effects maybe given, its card not updated — isn't
+// applied again without the GM's say.)
+const applyByKind = (message, state, choices) => queueOn(cardJobs, message.id, async () => {
+    const fresh = game.messages.get(message.id) ?? message;
+    const now = stateOf(fresh) ?? state;
+    if (now.status && now.status !== "open") throw new Error("It was already applied.");
+    if (now.applying) {
+        const again = game.user.isGM && await foundry.applications?.api?.DialogV2?.confirm?.({ window: { title: now.item?.name ?? "Item" }, content: "<p>Applying this card failed partway before. Some of it may already have been applied — check the creatures. Apply it again?</p>" }).catch(() => false);
+        if (!again) throw new Error("Applying it failed partway before; the GM checks what landed and applies it again if needed.");
+    }
+    await fresh.update({ [`flags.${MODULE_ID}.${FLAG}.applying`]: Date.now() });
+    // (A refusal clears the mark; only a failed write to the card itself — after its effects may have landed — leaves it.)
+    const original = fresh.update;
+    let cardWriteFailed = false;
+    fresh.update = async function (...args) { try { return await original.apply(this, args); } catch (error) { cardWriteFailed = true; throw error; } };
+    const clear = () => (game.messages.get(message.id) ?? fresh).update({ [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null }).catch(() => null);
+    try {
+        const done = await withImmunityGuard(fresh, now, choices, (given) => applyPaid(fresh, now, given));
+        await clear();
+        return done;
+    } catch (error) {
+        if (!cardWriteFailed) await clear();
+        throw error;
+    } finally {
+        if (Object.prototype.hasOwnProperty.call(fresh, "update") && fresh.update !== original) { if (Object.getPrototypeOf(fresh)?.update === original) delete fresh.update; else fresh.update = original; }
+    }
+});
+const payerJobs = new Map();
 // (And what it gives back, a Mythic Point regained — plan.item.regain, src/compiler/reduce.js: once, after the card applies.)
 const applyPaid = async (message, state, choices) => {
     const spend = state.spent ? null : spendOf(state, choices);
@@ -629,15 +684,22 @@ const applyPaid = async (message, state, choices) => {
     if (!spend && !regain) return APPLY[state.kind](message, choices);
     const payer = await fromUuid(state.user?.actorUuid ?? "").catch(() => null);
     const name = state.item?.name ?? "The item";
+    // (Full review 7: one paid use at a time per payer across cards; a point cost reserved and read back before it applies, given back if
+    // the card then did nothing or failed.)
+    return queueOn(payerJobs, payer?.uuid ?? "none", async () => {
     if (spend) checkSpend(payer, spend, name);
+    const points = spend && !spend.spellSlot ? await reserveSpend(payer, spend, name) : null;
     const before = JSON.stringify(stateOf(message));
-    const done = await APPLY[state.kind](message, choices);
+    let done;
+    try { done = await APPLY[state.kind](message, choices); }
+    catch (error) { if (points) await refundSpend(payer, points, name); throw error; }
     const now = game.messages.get(message.id) ?? message;
-    if (JSON.stringify(stateOf(now)) === before) return done;
-    if (spend) await paySpend(payer, spend, name);
+    if (JSON.stringify(stateOf(now)) === before) { if (points) await refundSpend(payer, points, name); return done; }
+    if (spend && !points) await paySpend(payer, spend, name);
     if (regain) await payRegain(payer, regain, name);
     await now.update({ ...(spend ? { [`flags.${MODULE_ID}.${FLAG}.spent`]: true } : {}), ...(regain ? { [`flags.${MODULE_ID}.${FLAG}.regained`]: true } : {}) });
     return done;
+    });
 };
 
 function wireCard(message, html) {
@@ -769,7 +831,7 @@ async function onRequest(data) {
         : { drinker: data.drinker, ceremony: Boolean(data.ceremony), resistType: Number.isInteger(data.resistType) ? data.resistType : null, recoveryType: Number.isInteger(data.recoveryType) ? data.recoveryType : null, reduceChoice: Number.isInteger(data.reduceChoice) ? data.reduceChoice : null, runeWeapon: Number.isInteger(data.runeWeapon) ? data.runeWeapon : null, runeChoice: Number.isInteger(data.runeChoice) ? data.runeChoice : null, skillPick: Number.isInteger(data.skillPick) ? data.skillPick : null, installedPick: Number.isInteger(data.installedPick) ? data.installedPick : null, potionPick: Number.isInteger(data.potionPick) ? data.potionPick : null, ...(data.amount !== undefined && data.amount !== null ? { amount: String(data.amount) } : {}), targets: Array.isArray(data.targets) ? data.targets.map(String) : [] };
     await applyByKind(message, state, choices).catch((error) => {
         ui.notifications.error(`${state.item.name}: ${error.message}`);
-        throw error;
+        throw new Error(String(error.message).startsWith(`${state.item.name}:`) ? error.message : `${state.item.name}: ${error.message}`);
     });
 }
 

@@ -91,18 +91,33 @@ async function activateFromSheet(item, index) {
     return null;
 }
 
-// The Effects of that name on every creature in the world and on the scenes' unlinked tokens: deleted.
-async function endPrevious(effectName) {
+// The Effects of that name this item's last use gave, on every creature in the world and on the scenes' unlinked tokens: deleted. (2026-12-20,
+// Astra's full Item review standards 1: only those it gave — flagged to this item, or the ability module's note Effects from its wearer —;
+// one of that name it can't tell is its own is left, and the GM told.)
+async function endPrevious(effectName, item) {
     const actors = [...(game.actors?.contents ?? []), ...(game.scenes?.contents ?? []).flatMap((scene) => (scene.tokens?.contents ?? []).filter((token) => !token.actorLink && token.actor).map((token) => token.actor))];
+    const ours = (effect) => effect.flags?.[MODULE_ID]?.source === item.uuid || effect.flags?.["pf2e-automatic-ability-resolution"]?.note?.source === item.actor?.uuid;
+    const unsure = [];
     for (const actor of actors) {
-        const gone = (actor.itemTypes?.effect ?? []).filter((effect) => effect.name === effectName);
+        const named = (actor.itemTypes?.effect ?? []).filter((effect) => effect.name === effectName);
+        const gone = named.filter(ours);
+        unsure.push(...named.filter((effect) => !ours(effect) && !effect.flags?.[MODULE_ID]?.source && !effect.flags?.["pf2e-automatic-ability-resolution"]?.note).map(() => actor.name));
         if (gone.length) await actor.deleteEmbeddedDocuments("Item", gone.map((effect) => effect.id)).catch(() => null);
     }
+    if (unsure.length) await ChatMessage.create({ whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id), content: `<p><strong>${escape(effectName)}</strong>: an Effect of that name not marked as this item's is still on ${escape([...new Set(unsure)].join(", "))} — remove it by hand if it was.</p>` }).catch(() => null);
 }
 
 // One activation (on the active GM's client): its card, and its use counted on the item. userId: who pressed it (the GM
 // or an owner of the item's actor, checked by the socket's handler).
-export async function activate(itemUuid, index, userId = game.user.id) {
+// (Full review standards 2: one activation at a time per item — its uses read inside — so simultaneous ones are each counted and warned.)
+const activating = new Map();
+export function activate(itemUuid, index, userId = game.user.id) {
+    const run = (activating.get(itemUuid) ?? Promise.resolve()).catch(() => {}).then(() => activateNow(itemUuid, index, userId));
+    activating.set(itemUuid, run);
+    run.finally(() => { if (activating.get(itemUuid) === run) activating.delete(itemUuid); }).catch(() => {});
+    return run;
+}
+async function activateNow(itemUuid, index, userId) {
     const item = await fromUuid(itemUuid).catch(() => null);
     if (!item?.actor) throw new Error("The item isn't there any more.");
     const sender = game.users.get(userId);
@@ -142,7 +157,7 @@ export async function activate(itemUuid, index, userId = game.user.id) {
     // (A readied bonus its creature's other activations end, Scale of Igroon's: scripts/ends-on.js.)
     await endOnActivate(item.actor);
     // (What it gave last time ends as it's used again, Phoenix Necklace's nonlethal attacks: its note Effects of that label, on any creature.)
-    if (entry.plan.item?.endsPrevious) await endPrevious(`${name}: ${entry.plan.item.endsPrevious}`);
+    if (entry.plan.item?.endsPrevious) await endPrevious(`${name}: ${entry.plan.item.endsPrevious}`, item);
     // (The activation's card, named for it; its text the activation's own block.)
     const used = { data: { ...entry.data, name, system: { ...entry.data.system, description: { value: entry.activation.html } } }, actor: item.actor };
     const card = await postCardFor({ message: null, plan: entry.plan, used, actor: item.actor, token, userId });

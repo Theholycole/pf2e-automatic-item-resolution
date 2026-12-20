@@ -92,6 +92,27 @@ export async function paySpend(actor, spend, itemName) {
     return ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${left} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
 }
 
+// (2026-12-20, Astra's full Item review 7: a point cost taken before the card applies and read back — refused if it didn't land —, given back
+// if the card then does nothing.) → { amount, key, word } or null when it costs no points.
+export async function reserveSpend(actor, spend, itemName) {
+    const amount = amountOf(spend);
+    if (!amount || !actor) return null;
+    const { key, word } = costResource();
+    const had = pointsOf(actor, key);
+    if (had < amount) throw new Error(`${itemName}: ${actor.name} has no ${word} to spend.`);
+    await actor.update({ [`system.resources.${key}.value`]: had - amount });
+    if (pointsOf(actor, key) !== had - amount) throw new Error(`${itemName}: ${actor.name}'s ${word} couldn't be spent, so it isn't applied.`);
+    await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${had - amount} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
+    return { amount, key, word };
+}
+export async function refundSpend(actor, points, itemName) {
+    if (!points || !actor) return;
+    const now = pointsOf(actor, points.key);
+    await actor.update({ [`system.resources.${points.key}.value`]: now + points.amount }).catch(() => null);
+    const back = pointsOf(actor, points.key) === now + points.amount;
+    await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${back ? `the ${points.word} ${escape(actor.name)} spent is given back — it didn't apply` : `it didn't apply, but ${escape(actor.name)}'s ${points.word} couldn't be given back: the GM adds it by hand`}.</p>`, speaker: ChatMessage.getSpeaker({ actor }), ...(back ? {} : { whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id) }) }).catch(() => null);
+}
+
 // A Mythic Point it gives back once its card applies (src/compiler/reduce.js readRegain, plan.item.regain: Preordained Spear's), up to its user's
 // maximum — a Hero Point under the world setting, as its costs are paid. Said in the chat.
 export async function payRegain(actor, regain, itemName) {
