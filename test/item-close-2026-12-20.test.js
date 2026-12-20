@@ -249,3 +249,55 @@ test("Ebon Marionette: its creature hidden by the GM after the first save — th
     await send({ action: "apply", messageId: sustain.id, targets: [], last: "failed" }, "gm");
     assert.deepEqual(sustain.whisper, ["gm"]);
 });
+
+// (Item closeout, third pass: every write of the card — a success, its time up, a failure — through one privacy-aware writer.)
+test("Ebon Marionette: its creature hidden before the first Sustain word — succeeded, time up and failed all turn the card to the GMs; a visible one stays public", async () => {
+    let row = 50000;
+    const sustainAt = async (name) => {
+        const elf = foundry.makeActor({ id: `close3-elf-${row}`, name: "Pim", owners: ["player"] });
+        foundry.place(elf, 100, row);
+        const gil = fresh(name, 200, row);
+        row += 1000;
+        const item = foundry.giveItem(elf, source("Ebon Marionette"));
+        await send({ action: "activate", itemUuid: item.uuid, activation: 0 });
+        await send({ action: "apply", messageId: latestCard().id, targets: [gil.token.uuid] });
+        return [latestCard(), gil];
+    };
+    for (const mode of ["succeeded", "expire", "failed"]) {
+        const [sustain, gil] = await sustainAt(`Quiet ${mode}`);
+        assert.deepEqual(sustain.whisper ?? [], []);
+        gil.token.document.hidden = true;
+        const now = game.time.worldTime;
+        if (mode === "expire") game.time.worldTime += 61;
+        try {
+            await send({ action: "apply", messageId: sustain.id, targets: [], last: mode === "succeeded" ? "succeeded" : "failed" }, "gm");
+        } finally {
+            game.time.worldTime = now;
+        }
+        assert.deepEqual(sustain.whisper, ["gm"], mode);
+        assert.equal(sustain.flags[MODULE_ID].card.status, mode === "failed" ? "open" : "applied", mode);
+    }
+    // (A public control: visible, it stays public.)
+    const [open] = await sustainAt("Plain Pat");
+    await send({ action: "apply", messageId: open.id, targets: [], last: "succeeded" }, "gm");
+    assert.deepEqual(open.whisper ?? [], []);
+    assert.match(open.content, /Plain Pat succeeded/);
+    // (Already whispered: left so, its names kept for the GMs.)
+    const [quiet, hal] = await sustainAt("Whispered Wyn");
+    await quiet.update({ whisper: ["gm"] });
+    hal.token.document.hidden = true;
+    await send({ action: "apply", messageId: quiet.id, targets: [], last: "succeeded" }, "gm");
+    assert.deepEqual(quiet.whisper, ["gm"]);
+    assert.match(quiet.content, /Whispered Wyn succeeded/);
+});
+
+test("Ebon Marionette: its user's named token gone — refused, no other copy of its actor measured from", async () => {
+    const item = foundry.giveItem(user, source("Ebon Marionette"));
+    await send({ action: "activate", itemUuid: item.uuid, activation: 0 });
+    const card = latestCard(), state = card.flags[MODULE_ID].card;
+    await card.update({ [`flags.${MODULE_ID}.card`]: { ...state, user: { ...state.user, tokenUuid: "Scene.s.Token.gone" } } });
+    const before = foundry.posted.length;
+    await send({ action: "apply", messageId: card.id, targets: [joe.token.uuid] });
+    assert.equal(foundry.posted.length, before);
+    assert.match(foundry.notifications.at(-1), /token isn't there any more/);
+});

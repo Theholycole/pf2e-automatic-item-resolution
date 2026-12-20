@@ -171,6 +171,7 @@ export function attackChoices(actor, kinds, { atLeast = null } = {}) {
 export async function applyExposureCard(message, { targets = [], damageChoice = null, attackChoice = null, checkChoice = null, scaled = null, critical = false, stagedChoice = null, last = null, gm = false } = {}) {
     let state = stateOf(message);
     if (!state || state.kind !== "expose" || state.status !== "open") return null;
+    const original = state;
     // (Its type picked once, the first time, then kept; each use its next stage — Follypops', suite review 12-20.)
     if (state.staged) {
         const choice = Number.isInteger(state.stagedChoice) ? state.stagedChoice : Number.isInteger(stagedChoice) && state.staged.choices[stagedChoice] ? stagedChoice : null;
@@ -185,7 +186,7 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
         if (!gm) throw new Error(`the GM confirms ${state.bound.name}'s last save first.`);
         if (last === "succeeded") {
             const over = { ...state, status: "applied", results: [...state.results, `${state.bound.name} succeeded at its save: the hold ends.`].slice(-6) };
-            return message.update({ content: exposureCardHTML(over, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: over });
+            return writeCard(message, original, over, []);
         }
         if (last !== "failed") throw new Error(`say whether ${state.bound.name}'s last save failed (its command spent) or succeeded.`);
     }
@@ -207,13 +208,13 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
     const raging = (actor) => (actor?.itemTypes?.effect ?? []).some((effect) => effect.slug === "effect-rage" || effect.name === "Effect: Rage");
     if (state.plan?.retaliation?.untilRage && !raging(await fromUuid(state.user.actorUuid).catch(() => null))) {
         const over = { ...state, status: "applied", results: [...state.results, `${state.user.name} isn't raging: ${state.item.name}'s retaliation is over.`] };
-        await message.update({ content: exposureCardHTML(over, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: over });
+        await writeCard(message, original, over, []);
         throw new Error(`${state.user.name} isn't raging: ${state.item.name}'s retaliation is over.`);
     }
     // (Its time is up: the card closes.)
     if (state.repeat && Number.isFinite(state.until) && game.time.worldTime >= state.until) {
         const over = { ...state, status: "applied", results: [...state.results, `${state.item.name}'s time is up.`] };
-        await message.update({ content: exposureCardHTML(over, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: over });
+        await writeCard(message, original, over, []);
         throw new Error(`${state.item.name}'s time is up.`);
     }
     // (The drinker's own save: its user's own token — else its token on the scene being viewed.)
@@ -229,7 +230,10 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
         if (tokens.length !== 1) throw new Error("target one creature.");
         // (Its user's token, else its token on the target's scene — a sheet's activation names none.)
         const userActor = await fromUuid(state.user.actorUuid).catch(() => null);
-        const from = (state.user.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null) ?? tokens[0].parent?.tokens?.find?.((token) => token.actor?.uuid === state.user.actorUuid || (userActor && token.actorId === userActor.id)) ?? null;
+        // (A token named and gone: no other copy of its actor put in its place.)
+        const named = state.user.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null;
+        if (state.user.tokenUuid && !named) throw new Error(`${state.user.name}'s token isn't there any more.`);
+        const from = named ?? tokens[0].parent?.tokens?.find?.((token) => token.actor?.uuid === state.user.actorUuid || (userActor && token.actorId === userActor.id)) ?? null;
         if (!from) throw new Error(`${state.user.name} has no token to measure ${state.plan.bind.within} feet from.`);
         // (A creature, on its user's scene and Level, measured on that scene's own grid — not the GM's view: scripts/token-distance.js.)
         const creature = tokens[0].actor ?? tokens[0].object?.actor;
@@ -283,7 +287,7 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
             lines.push(`${names}: its save card follows.`);
         } else lines.push(`${names}: ${saveText(state.plan.thenSave)} (roll it by hand).`);
         const done = { ...state, status: "applied", step: null, results: [...state.results, ...lines].slice(-6) };
-        return message.update({ content: exposureCardHTML(done, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: done });
+        return writeCard(message, original, done, tokens);
     }
     // (Only after its user's action succeeds, Glamorous Buckler's Feint: its latest roll of that action in the recent chat, a success.)
     if (state.plan?.gate?.action && state.step !== "then") {
@@ -415,7 +419,7 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
             // (Gone, not waiting: Feather Token (Whip)'s whip vanishes — 2026-10-28.)
             lines.push(`Flat check ${flat.total} (DC ${fighting.flat}): it vanishes.`);
             const over = { ...state, status: "applied", results: [...state.results, ...lines].slice(-6) };
-            return message.update({ content: exposureCardHTML(over, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: over });
+            return writeCard(message, original, over, tokens);
         }
         if (flat.total < fighting.flat) {
             const weapon = state.item?.uuid ? await fromUuid(state.item.uuid).catch(() => null) : null;
@@ -423,7 +427,7 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
             if (weapon?.setFlag) await weapon.setFlag(MODULE_ID, WAITS, { ...(weapon.getFlag(MODULE_ID, WAITS) ?? {}), [fighting.index ?? 0]: game.time.worldTime + seconds });
             lines.push(`Flat check ${flat.total} (DC ${fighting.flat}): it stops and falls to the ground; usable again in ${fighting.wait?.value ?? 10} ${fighting.wait?.unit ?? "minutes"}.`);
             const over = { ...state, status: "applied", results: [...state.results, ...lines].slice(-6) };
-            return message.update({ content: exposureCardHTML(over, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: over });
+            return writeCard(message, original, over, tokens);
         }
         lines.push(`Flat check ${flat.total} (DC ${fighting.flat}): it fights on.`);
     }
@@ -452,12 +456,20 @@ export async function applyExposureCard(message, { targets = [], damageChoice = 
             await ChatMessage.create({ speaker: message.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: gms, content: `<p><strong>${escapeHTML(state.item.name)}</strong>: its next card couldn't be posted. Go on by hand: ${escapeHTML(saveText(again.plan))}${card.bound ? ` for ${escapeHTML(card.bound.name)} only` : ""}${again.when ? `, each time ${escapeHTML(again.when.replace("{user}", state.user.name))}` : ""}${seconds ? `, for ${again.time ? `${again.time.value} ${again.time.unit}` : `${again.rounds} rounds`}` : ""}.</p>` }).catch(() => null);
         }
     }
-    // (A GM-hidden creature's name kept off a card the players see: "a hidden creature" there, its lines whispered to the GMs.)
-    // (Held to a creature since hidden by the GM: the card goes to the GMs from now on, its names and flags with it.)
-    const secretNow = !message.whisper?.length && Boolean(state.bound) && tokens.some((token) => token.uuid === state.bound.tokenUuid && hiddenOf(token));
-    const shown = message.whisper?.length || secretNow ? next : withHiddenNames(next, tokens);
-    if (shown !== next) await ChatMessage.create({ speaker: message.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: (game.users?.filter?.((one) => one.isGM) ?? []).map((one) => one.id), content: `<p><strong>${escapeHTML(state.item.name)}</strong> (for the GM): ${next.results.filter((line) => !(state.results ?? []).includes(line)).map(escapeHTML).join(" ")}</p>` }).catch(() => null);
-    return message.update({ content: exposureCardHTML(shown, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: shown, ...(secretNow ? { whisper: (game.users?.filter?.((one) => one.isGM) ?? []).map((one) => one.id) } : {}) });
+    return writeCard(message, original, next, tokens);
+}
+
+// Every exposure card write goes through here (suite review 12-20): a GM-hidden creature's name kept off a card the players see —
+// "a hidden creature" there, the new lines whispered to the GMs —, and a card held to a creature the GM has since hidden (Ebon
+// Marionette's Sustain) turned to the GMs in the same update, whatever closed or changed it. A card already whispered is left as it is.
+async function writeCard(message, before, next, tokens = []) {
+    const gms = (game.users?.filter?.((one) => one.isGM) ?? []).map((one) => one.id);
+    const boundToken = next.bound?.tokenUuid ? tokens.find((token) => token.uuid === next.bound.tokenUuid) ?? await fromUuid(next.bound.tokenUuid).catch(() => null) : null;
+    const whispered = Boolean(message.whisper?.length);
+    const secretNow = !whispered && Boolean(boundToken && hiddenOf(boundToken));
+    const shown = whispered || secretNow ? next : withHiddenNames(next, tokens);
+    if (shown !== next) await ChatMessage.create({ speaker: message.speaker, whisper: gms, content: `<p><strong>${escapeHTML(next.item?.name ?? "The item")}</strong> (for the GM): ${(next.results ?? []).filter((line) => !(before.results ?? []).includes(line)).map(escapeHTML).join(" ")}</p>` }).catch(() => null);
+    return message.update({ content: exposureCardHTML(shown, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: shown, ...(secretNow ? { whisper: gms } : {}) });
 }
 
 const hiddenOf = (token) => Boolean(token?.hidden ?? token?.document?.hidden);
