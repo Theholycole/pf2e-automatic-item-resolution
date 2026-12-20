@@ -32,13 +32,13 @@ function world(mode, { quantity = 1 } = {}) {
         return made;
     };
     const errors = [];
-    const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async (_kind, [data]) => { counts.made = data; return [region()]; } };
+    const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async (_kind, [data]) => { Object.defineProperty(counts, "made", { value: data, configurable: true }); return [region()]; } };
     const token = { parent: scene, id: "t", uuid: "Token.t", x: 200, y: 200, width: 1, height: 1 };
     const actor = { uuid: "Actor.A", name: "Alchemist", getActiveTokens: () => [token] };
     const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = 0; if (mode === "late") throw new Error("after the delete"); } };
     Object.assign(globalThis, {
         CONST: { GRID_SNAPPING_MODES: { VERTEX: 1, CENTER: 2 } },
-        canvas: { grid: { getSnappedPoint: (point) => point }, scene: mode === "offscene" ? { id: "other" } : scene, regions: { placeRegion: async (_data, options) => { counts.picks++; options.onMove?.({ shape: { move() {} }, position: { x: 247, y: 251 }, snap: true }); return mode === "cancel" && counts.picks === 1 ? null : region(); } } },
+        canvas: { grid: { getSnappedPoint: (point) => point }, scene: mode === "offscene" ? { id: "other" } : scene, regions: { placeRegion: async (_data, options) => { counts.picks++; options.onMove?.({ shape: { move() {} }, position: { x: 247, y: 251 }, snap: true }); return mode === "cancel" && counts.picks === 1 ? null : options.create === false ? structuredClone(_data) : region(); } } },
         ChatMessage: { getSpeaker() {}, create: async (data) => { if (mode === "chat") throw new Error("no chat"); return data; } },
         ui: { notifications: { info() {}, warn() {}, error: (text) => errors.push(text) } },
         game: { users: { filter: () => [] }, modules: { get: () => (mode === "missing" ? null : { api: { live: { startZone } } }) } },
