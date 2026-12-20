@@ -42,6 +42,9 @@ export function createFakeFoundry() {
     const actionUses = [];
     const nextOutcome = { value: "success" };
 
+    // (Core-suite review 12-20: one scene, as Foundry's — its token documents are those placed, read from the scene by Item's measurements;
+    // fromUuid of a token gives the live document, as Foundry's does, so a creature moved after a card is posted is seen where it is.)
+    const scene = { id: "s", tokens: [] };
     const register = (document) => {
         documents.set(document.uuid, document);
         return document;
@@ -198,9 +201,9 @@ export function createFakeFoundry() {
             }
         });
         const token = { uuid: `Scene.s.Token.${id}`, id: `t-${id}`, name, actor, document: null };
-        token.document = { uuid: token.uuid, name, x: 0, y: 0, width: 1, height: 1, elevation: 0, hidden: false, parent: { id: "s" } };
+        token.document = { uuid: token.uuid, name, x: 0, y: 0, width: 1, height: 1, elevation: 0, hidden: false, parent: scene, actor };
         token.document.object = token;
-        register({ ...token.document, uuid: token.uuid, actor, object: token });
+        register(token.document);
         actor.token = token;
         return actor;
     }
@@ -390,6 +393,7 @@ export function createFakeFoundry() {
             actor.token.document.x = x;
             actor.token.document.y = y;
             if (!globals.canvas.tokens.placeables.includes(actor.token)) globals.canvas.tokens.placeables.push(actor.token);
+            if (!scene.tokens.includes(actor.token.document)) scene.tokens.push(actor.token.document);
         },
         forget: (uuid) => documents.delete(uuid)
     };
