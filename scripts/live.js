@@ -21,7 +21,7 @@ import { spendsCharges, withCharges } from "../src/live/charges.js";
 import { armedMarkSource, checkGateMet, gateOption, gateWords } from "../src/live/card.js";
 import { ownEffectsToEnd } from "../src/live/ends-own.js";
 import { abilityState, installedEffectSource, installedText, picksWeapon, proficiencyEffectSource, proficiencyText, applicationFor, cardHTML, chosenResistances, createItemCard, createdItemSource, spaceSource, storeAfter, DRINKER_ID, effectSource, recipientOf, recoveryText, resistanceEffectSource, resistanceText, rolledHealing, runeEffectSource, runeText, senseEffectSource, lightEffectSource, lightText, levelTempText, untilRageEffectSource, untilRageText, senseText, speedEffectSource, speedText, rollFormula, USER_ID, weaponEffectSource, weaponText, attackEffectSource, attackText, fastHealingEffectSource, fastHealingText, markEffectSource, markText, modifierText, shieldFormEffectSource, shieldFormText, strikeDamageEffectSource, strikeDamageText, skillPickEffectSource, firstDegreeEffectSource, firstDegreeText, suppressEffectSource, suppressText, ruleEffectSource, temperatureEffectSource, fallEffectSource, fallLine, weatherEffectSource, weatherLine, temperatureLine, attackFloorRule, itemNoteSource } from "../src/live/card.js";
-import { createExposureCard, exposureCardHTML } from "../src/live/poison-card.js";
+import { createExposureCard, exposureCardHTML, manualNote } from "../src/live/poison-card.js";
 import { ABILITY_ID, afflictionSaves, afflictionsOf, lowerAfflictionStage, CORE_ID, creatureOf, creaturesNear, damageRollClass, destroyUsedItem, itemsNear, entryOf, FLAG, healCreature as heal, isActiveGM, lowerCondition, mayApply, MODULE_ID, ownerDCsOf, ownerOf, presserUuid, recover, removeAfflictions, SOCKET, startInitiative, stateOf, itemRecord, originOptionsOf } from "./foundry.js";
 import { fillOwnerDCs, hasOwnerDC } from "../src/compiler/item-data.js";
 import { applyBombCard, cardForBomb, cloudOnMiss, hideCoveredSplash, rememberDeletedBomb } from "./bombs.js";
@@ -357,6 +357,12 @@ async function postCardNow({ message, plan, used, actor, token, origin = {}, use
     const unmet = requirementWarning(actor, readProficiencyRequirement(plainText(used.data.system?.description?.value)), used.data.name);
     if (unmet) await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id), content: `<p>${escapeHTML(unmet)}</p>` }).catch((error) => console.error(`${MODULE_ID} | requirement warning`, error));
     const route = routeOf(plan, plainText(used.data.system?.description?.value));
+    // (Suite review 12-20: no card for it — a save something else sets off, a reading only — a line to the GMs saying so, not silence.
+    // Not what plays by itself while worn: Impact Foam Chassis's falls, ammunition PF2e's own rules carry.)
+    if (!route && plan && !["fall-foam", "pf2e-rules"].includes(plan.builtin)) {
+        await ChatMessage.create({ content: `<p><strong>${escapeHTML(used.data.name)}</strong> ${escapeHTML(manualNote(plan, plainText(used.data.system?.description?.value)))}</p>`, speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id) }).catch((error) => console.error(`${MODULE_ID} | manual note`, error));
+        return;
+    }
     // (An item that also counteracts on its drinker — Panacea Fruit heals too: its counteract card beside its own.)
     // (Its cost, a Mythic Point, the main card's alone: src/compiler/spend.js. And its temporary immunity, scripts/immunity.js — 2026-10-27.)
     if (route !== "counteract" && plan?.item?.counteract) await postCounteractCard({ message, plan: { ...plan, spend: undefined, item: { ...plan.item, immunity: undefined } }, used, actor, token }).catch((error) => console.error(`${MODULE_ID} | counteract card`, error));

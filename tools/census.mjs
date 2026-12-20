@@ -38,7 +38,8 @@ const basicActions = compileBasicActions(readDocuments(path.join(packsDirectory,
 // (PF2e's alchemical bombs, for a snare loaded with them — Bomb Snare's: src/compiler/bomb-snare.js, 2026-10-28.)
 const bombIndexed = bombIndex(readDocuments(path.join(packsDirectory, "equipment")).filter((doc) => doc.collection === "items" && doc.type === "weapon"));
 // The spell module's claims (its src/compiler/item-claims.js, by its id next to this folder), when it's there.
-const claims = await import("../../pf2e-automatic-resolution/src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
+// (Suite review 12-20: the spell module by its folder name here, else its older one.)
+const claims = await import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js").catch(() => import("../../pf2e-automatic-resolution/src/compiler/item-claims.js")).then((module) => module.claims).catch(() => null);
 
 // What an item does, read from its data and text (several at once).
 const EFFECT_LINK = /@UUID\[Compendium\.pf2e\.(?:equipment-effects|other-effects|spell-effects|feat-effects|bestiary-effects|campaign-effects)\.Item\.[^\]]+\]/;

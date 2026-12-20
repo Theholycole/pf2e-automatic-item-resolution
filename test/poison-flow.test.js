@@ -182,10 +182,12 @@ test("an item with no Activate line is still used: a save for its target (Sneezi
     assert.match(fulu.content, /DC 17 Will save/);
     // A dragon's breath potion's breath is for later.
     assert.equal((await use(foundry.giveItem(rogue, source("Red Dragon's Breath Potion (Adult)")))).flags[MODULE_ID].card.later, true);
-    // Anathema Fulu: a creature that starts its turn in the area — no card.
+    // Anathema Fulu: a creature that starts its turn in the area — no card; the GMs told when to roll it (suite review 12-20).
     const count = foundry.messages.length;
     await use(foundry.giveItem(rogue, source("Anathema Fulu")));
-    assert.equal(foundry.messages.length, count + 1);
+    assert.equal(foundry.messages.length, count + 2);
+    assert.equal(foundry.messages.at(-1).flags?.[MODULE_ID]?.card, undefined);
+    assert.match(foundry.messages.at(-1).content, /starts its turn/);
     // Darkening Poison is an injury poison by its text.
     assert.equal((await use(foundry.giveItem(rogue, source("Darkening Poison")))).flags[MODULE_ID].card.kind, "poison");
 });

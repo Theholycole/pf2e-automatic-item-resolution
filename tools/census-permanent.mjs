@@ -33,9 +33,10 @@ const itemEffects = equipmentEffectIndex(readDocuments(path.join(packsDirectory,
 const spells = spellIndex(readDocuments(path.join(packsDirectory, "spells")).filter((doc) => doc.collection === "items"));
 const basicActions = compileBasicActions(readDocuments(path.join(packsDirectory, "actions")).filter((doc) => doc.collection === "items" && BASIC_ACTIONS.includes(doc.system?.slug)));
 // The spell module's claims (its src/compiler/item-claims.js, by its id next to this folder), when it's there.
-const claims = await import("../../pf2e-automatic-resolution/src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
+// (Suite review 12-20: the spell module by its folder name here, else its older one.)
+const claims = await import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js").catch(() => import("../../pf2e-automatic-resolution/src/compiler/item-claims.js")).then((module) => module.claims).catch(() => null);
 // (Why it claims one, and what its item spellshape and item cast readers read: an item it shares, its other activations read here.)
-const spellModule = await Promise.all([import("../../pf2e-automatic-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-resolution/src/compiler/item-casts.js")]).catch(() => null);
+const spellModule = await Promise.all([import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-casts.js")]).catch(() => Promise.all([import("../../pf2e-automatic-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-resolution/src/compiler/item-casts.js")])).catch(() => null);
 const claimsWhy = spellModule ? (item) => spellModule[0].itemClaims(item) : null;
 const spellModuleReads = spellModule ? (item) => ({ shapes: (spellModule[1].readItemSpellshape(item)?.activations ?? []).map((activation) => activation.label), casts: (spellModule[2].readItemCasts(item)?.casts ?? []).map((cast) => cast.uuid) }) : null;
 

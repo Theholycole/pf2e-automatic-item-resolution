@@ -130,10 +130,12 @@ export const isExposurePoison = (plan) => Boolean(EXPOSED_BY[deliveryOf(plan)]) 
 // later ("grants you the Energy Breath action for 1 hour", "you can use a 2-action activity to exhale"), nor an aura or a snare.
 // (Not "you can use it to Grapple a creature", Kraken's Guard's shield after its cone: a use of the shield, not the save for later.)
 const LATER = /\b(?:(?:grants? you|you (?:also )?gain) (?:the|a|an) [\w' -]+? (?:action|activity|reaction|ability)|gives? you access to (?:[\w-]+ ){0,3}activations?|while you(?:'re| are) chewing|you can (?:use|exhale|breathe|spit|release|expel|unleash) (?!the higher\b|it to (?:Grapple|Shove|Trip)\b)|gain (?:a|an) [\d-]+-foot aura|(?:once|twice) (?:during|within|before)|(?<=[(,]\s*)aura(?=\s*[,)]))/i;
+// (Not "whenever you issue a command" or "each time you unleash magic": its user's own doing, pressed by hand — Ebon Marionette, Follypops;
+// suite review 12-20.)
 // (An item with no Activate line — "You can toss sneezing powder at an adjacent creature", a fulu "Upon affixing" — reads as
 // passive; it's still used. Not a save something else sets off: a turn in the area, entering a square, passing a door,
 // reading the words, each Stride.)
-const TRIGGERED = /\b(?:starts? (?:its|their) turn|ends? (?:its|their) turn|passes? through|enters? (?:the|its|that|a|this) (?:square|area|space)|first creature to (?:enter|step)|steps? (?:on|into)|moves? (?:adjacent|into)|is activated when|completes? a|if you are|anyone reading|whenever|each time|every round)\b/i;
+const TRIGGERED = /\b(?:starts? (?:its|their) turn|ends? (?:its|their) turn|passes? through|enters? (?:the|its|that|a|this) (?:square|area|space)|first creature to (?:enter|step)|steps? (?:on|into)|moves? (?:adjacent|into)|is activated when|completes? a|if you are|anyone reading|whenever(?! you\b)|each time(?! you\b)|every round)\b/i;
 // The sentence that asks for the save ("… must attempt a DC 15 Fortitude save …"), where a trigger would be named.
 // (Or a save given only by its link: Linnorm's Sankeit's cone, "(@Check[reflex|dc:38|basic|…])".)
 const saveSentence = (text) => String(text ?? "").split(/(?<=[.!?])\s+(?=[A-Z])/).find((sentence) => /\b(?:must (?:attempt|succeed)|saving throw|save)\b|@Check\[(?:fortitude|reflex|will)\b/i.test(sentence)) ?? "";
@@ -147,6 +149,17 @@ const pressedEvent = (plan) => ["use", "passive"].includes(plan.trigger?.event) 
 const savedOnUse = (plan) => plan?.resolution?.kind === "save" && pressedEvent(plan) && ["fixed", "owner"].includes(plan.resolution.check?.against?.dc)
     && (!plan.item?.delivery || !plan.resolution.afflictionHandoff) && ((plan.item?.category !== "snare" && !(plan.item?.type === "consumable" && /\bsnare\b/i.test(plan.source?.name ?? ""))) || Boolean(plan.openedTrap));
 const useSave = (plan, text) => savedOnUse(plan) && !TRIGGERED.test(saveSentence(text));
+// (Suite review 12-20: an item used with no card — its save something else sets off, Apotropaic Fulu's door, Dr. Ushernacht's ink being
+// read, Animal Pheromones' animals ending their turn in it — gets a line for the GM saying why, and what to roll then.)
+export function manualNote(plan, text = "") {
+    const sentence = saveSentence(text);
+    const trigger = sentence && TRIGGERED.exec(sentence);
+    const dc = plan?.resolution?.check?.against?.value;
+    const save = plan?.resolution?.check?.statistic;
+    const roll = save && dc ? ` (${save.charAt(0).toUpperCase()}${save.slice(1)} DC ${dc})` : "";
+    if (trigger) return `isn't played by a card: its save${roll} comes when its text says ("${trigger[0]}") — roll it at the table then. ${sentence.replace(/@Check\[[^\]]*\]/g, "save")}`;
+    return "isn't played by a card — play it from its text.";
+}
 // (Set off by a creature attacking its user while it lasts — Oil of Repulsion's "For 1 minute after you apply this oil to
 // armor, any creature that hits you with a melee Strike must attempt …", Vermin Repellent Agent's "… when attempting to attack
 // you": a card kept open for the item's time, used each time.)
@@ -178,15 +191,21 @@ export const AREA_WORDS = (area) => (area?.value ? `the creatures in its ${area.
 // One used again for the item's time ("After you use Energy Breath, you can't do so again for 1d4 rounds", Roaring
 // Potion's "Frequency once every 1d4 rounds"): its later card stays open until then (Frost Breath's one exhale doesn't).
 const AGAIN = /\bcan't (?:do so|use (?:it|this|that)(?: [\w' -]+?)?) again for\b|\bFrequency once (?:per|every)\b/i;
-export const repeatsLater = (text = "") => AGAIN.test(text) || ATTACKER.test(text) || KILLED.test(text);
+export const repeatsLater = (text = "") => AGAIN.test(text) || ATTACKER.test(text) || KILLED.test(text) || Boolean(timesOf(text));
+// (A number of uses within its time, Follypops' "up to three times": open until then, or the time is up — suite review 12-20.)
+const NUMBERS = { two: 2, three: 3, four: 4, five: 5, six: 6 };
+export function timesOf(text = "") {
+    const match = /\bup to (two|three|four|five|six|\d+) times\b/i.exec(String(text));
+    return match ? NUMBERS[match[1].toLowerCase()] ?? Number(match[1]) : null;
+}
 
 // later: kept for an action the item gives; repeat and until (world time in seconds): used again until then.
 // own: the drinker's own save (no targets: the user's own token); attacker: set off by a creature attacking the user.
 // attackChoices: a spellgun's attack modifiers its user has, [{ kind, label, modifier }] (scripts/poisons.js).
 // when: the moment it's used at each time, its words ("the first time each round {user} uses Fly …", src/compiler/round-burst.js).
 // ends: the Effect its use ends on its user ({ uuid, label }: Blight Breath's resistance, gone with the exhale).
-export function createExposureCard({ plan, item, user, later = false, repeat = false, until = null, own = false, attacker = false, attackChoices = null, when = null, ends = null }) {
-    return { kind: "expose", status: "open", plan, item, user, delivery: deliveryOf(plan) ?? null, later, ...(later && repeat ? { repeat: true, until, uses: 0 } : {}), ...(later && when ? { when } : {}), ...(later && ends ? { ends } : {}), ...(own ? { own: true } : {}), ...(attacker ? { attacker: attacker === "touch" ? "touch" : true } : {}), ...(attackChoices ? { attackChoices, attackChoice: 0 } : {}), results: [] };
+export function createExposureCard({ plan, item, user, later = false, repeat = false, until = null, maxUses = null, own = false, attacker = false, attackChoices = null, when = null, ends = null }) {
+    return { kind: "expose", status: "open", plan, item, user, delivery: deliveryOf(plan) ?? null, later, ...(later && repeat ? { repeat: true, until, uses: 0, ...(maxUses ? { maxUses } : {}) } : {}), ...(later && when ? { when } : {}), ...(later && ends ? { ends } : {}), ...(own ? { own: true } : {}), ...(attacker ? { attacker: attacker === "touch" ? "touch" : true } : {}), ...(attackChoices ? { attackChoices, attackChoice: 0 } : {}), results: [] };
 }
 
 // The plan with the check picked: Twisting Twine's Trip in place of its Disarm (plan.checkChoices [{ label, resolution }]).
@@ -238,7 +257,7 @@ export function traitLines(plan) {
 // After a use: still open for a repeatable later card within its time, else done.
 export function afterExposure(state, lines, worldTime) {
     const uses = (state.uses ?? 0) + 1;
-    const keep = Boolean(state.later && state.repeat) && (state.until === null || state.until === undefined || worldTime < state.until);
+    const keep = Boolean(state.later && state.repeat) && (state.until === null || state.until === undefined || worldTime < state.until) && !(state.maxUses && uses >= state.maxUses);
     return { ...state, status: keep ? "open" : "applied", ...(state.repeat ? { uses } : {}), results: [...(state.results ?? []), ...lines].slice(-6) };
 }
 
@@ -247,7 +266,7 @@ export function exposureCardHTML(state, { canApply = false } = {}) {
     const automatic = state.plan?.resolution?.check?.roll === "automatic";
     const checked = state.plan?.resolution?.check?.roll === "skill";
     const who = EXPOSED_BY[state.delivery] ?? AREA_WORDS(state.plan?.targeting?.area);
-    const used = state.uses ? ` (used ${state.uses} time${state.uses === 1 ? "" : "s"})` : "";
+    const used = state.uses ? ` (used ${state.uses} time${state.uses === 1 ? "" : "s"}${state.maxUses ? ` of ${state.maxUses}` : ""})` : state.maxUses ? ` (up to ${state.maxUses} times)` : "";
     // (Until its user's rage ends, Instinct Crown (Dragon)'s.)
     const again = !state.repeat ? "" : state.plan?.retaliation?.untilRage ? ` It stays open until ${state.user?.name ?? "its user"}'s rage ends${used}.` : state.attacker || state.when ? ` It stays open until its time is up${used}.` : ` It can be used again${used} until its time is up, after each recharge.`;
     const hint = !open ? "" : state.step === "then"

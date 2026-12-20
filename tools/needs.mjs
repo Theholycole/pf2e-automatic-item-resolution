@@ -37,8 +37,9 @@ const spellEffects = spellEffectIndex(documents(path.join(pf2ePacks, "spell-effe
 const itemEffects = equipmentEffectIndex(documents(path.join(pf2ePacks, "equipment-effects")));
 const spells = spellIndex(documents(path.join(pf2ePacks, "spells")));
 const basicActions = compileBasicActions(documents(path.join(pf2ePacks, "actions")).filter((doc) => BASIC_ACTIONS.includes(doc.system?.slug)));
-const claims = await import("../../pf2e-automatic-resolution/src/compiler/item-claims.js").then((module) => module.claims).catch(() => null);
-const spellModule = await Promise.all([import("../../pf2e-automatic-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-resolution/src/compiler/item-casts.js")]).catch(() => null);
+// (Suite review 12-20: the spell module by its folder name here, else its older one.)
+const claims = await import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js").catch(() => import("../../pf2e-automatic-resolution/src/compiler/item-claims.js")).then((module) => module.claims).catch(() => null);
+const spellModule = await Promise.all([import("../../pf2e-automatic-spell-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-spell-resolution/src/compiler/item-casts.js")]).catch(() => Promise.all([import("../../pf2e-automatic-resolution/src/compiler/item-claims.js"), import("../../pf2e-automatic-resolution/src/compiler/item-spellshape.js"), import("../../pf2e-automatic-resolution/src/compiler/item-casts.js")])).catch(() => null);
 const claimsWhy = spellModule ? (item) => spellModule[0].itemClaims(item) : null;
 const spellModuleReads = spellModule ? (item) => ({ shapes: (spellModule[1].readItemSpellshape(item)?.activations ?? []).map((activation) => activation.label), casts: (spellModule[2].readItemCasts(item)?.casts ?? []).map((cast) => cast.uuid) }) : null;
 const options = { basicActions, spellEffects, spells, claims, claimsWhy, spellModuleReads, itemEffects };
