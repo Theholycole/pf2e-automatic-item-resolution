@@ -669,7 +669,7 @@ const freshCard = (message) => game.messages.get(message.id) ?? message;
 async function markUncertain(message, landed, held = null) {
     const words = landedWords(landed);
     const gms = game.users.filter((user) => user.isGM).map((user) => user.id);
-    const note = await Promise.resolve(ChatMessage.create({ whisper: gms, content: `<p><strong>${escapeHTML(stateOf(freshCard(message))?.item?.name ?? "Item")}</strong>: written to ${escapeHTML(words)} while it applied, but its card couldn't record it. Check them; press Apply to mark it applied, apply it again, or say nothing landed.</p>`, flags: { [MODULE_ID]: { uncertainOf: message.id, landed: (landed ?? []).slice(0, 40) } } })).catch(() => null);
+    const note = await Promise.resolve(ChatMessage.create({ whisper: gms, content: `<p><strong>${escapeHTML(stateOf(freshCard(message))?.item?.name ?? "Item")}</strong>: written to ${escapeHTML(words)} while it applied, but its card couldn't record it. Check them; press Apply to mark it applied, apply it again, or say nothing landed.${held ? ` ${escapeHTML(held.payerName ?? "Its user")}'s ${held.points.amount} ${escapeHTML(held.points.word)}${held.points.amount > 1 ? "s" : ""} stay${held.points.amount > 1 ? "" : "s"} spent until then — if this card can't be reopened, give ${held.points.amount > 1 ? "them" : "it"} back by hand when nothing landed.` : ""}</p>`, flags: { [MODULE_ID]: { uncertainOf: message.id, landed: (landed ?? []).slice(0, 40), ...(held ? { held } : {}) } } })).catch(() => null);
     await Promise.resolve(freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.uncertain`]: { count: (landed ?? []).length, ...(note?.id ? { noteId: note.id } : {}), ...(held ? { held } : {}) }, ...(held ? { [`flags.${MODULE_ID}.${FLAG}.spent`]: true } : {}) })).catch(() => null);
 }
 async function retryChoice(now) {
@@ -698,11 +698,13 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
             return null;
         }
         if (choice === "none") {
+            // (Batch 14: the card reopened and read back first — so a second press finds nothing to refund —, then the held point given back
+            // in its payer's queue, within the maximum; what can't be, the GMs told.)
             const held = now.uncertain?.held ?? null;
             await Promise.resolve(fresh.update({ [`${flag}.-=applying`]: null, [`${flag}.-=uncertain`]: null, ...(held ? { [`${flag}.-=spent`]: null } : {}) })).catch(() => null);
             const after = stateOf(freshCard(message));
             if (after?.applying || after?.uncertain) throw new Error("its card couldn't be reopened; nothing changed — try again.");
-            if (held) await refundSpend(await fromUuid(held.payer).catch(() => null), held.points, now.item?.name ?? "The item");
+            if (held) await queueOn(payerJobs, held.payer, async () => refundSpend(await fromUuid(held.payer).catch(() => null), held.points, now.item?.name ?? "The item", held.payerName ?? null));
             return null;
         }
         if (choice !== "again") throw new Error("Applying it failed partway before; the GM checks what landed and applies it again if needed.");
@@ -748,18 +750,19 @@ const applyPaid = async (message, state, choices, context = null) => {
     return queueOn(payerJobs, payer?.uuid ?? "none", async () => {
     if (spend) checkSpend(payer, spend, name);
     const points = spend && !spend.spellSlot ? await reserveSpend(payer, spend, name) : null;
+    // (Batch 14: what was reserved, held on the attempt from the moment it's taken — whatever way the card's work then ends.)
+    if (points && context) context.held = { payer: payer.uuid, payerName: payer.name, points };
     const before = JSON.stringify(stateOf(message));
     const landedBefore = context?.landed?.length ?? 0;
     const landedNow = () => (context?.landed?.length ?? 0) > landedBefore;
     let done;
     try { done = await watched(context, () => APPLY[state.kind](message, choices)); }
     catch (error) {
-        if (points && !landedNow()) await refundSpend(payer, points, name);
-        else if (points && context) context.held = { payer: payer.uuid, points };
+        if (points && !landedNow()) { await refundSpend(payer, points, name); if (context) context.held = null; }
         throw error;
     }
     const now = game.messages.get(message.id) ?? message;
-    if (JSON.stringify(stateOf(now)) === before && !landedNow()) { if (points) await refundSpend(payer, points, name); return done; }
+    if (JSON.stringify(stateOf(now)) === before && !landedNow()) { if (points) { await refundSpend(payer, points, name); if (context) context.held = null; } return done; }
     if (spend && !points) await paySpend(payer, spend, name);
     if (regain) await payRegain(payer, regain, name);
     await now.update({ ...(spend ? { [`flags.${MODULE_ID}.${FLAG}.spent`]: true } : {}), ...(regain ? { [`flags.${MODULE_ID}.${FLAG}.regained`]: true } : {}) });

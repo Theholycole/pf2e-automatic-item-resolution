@@ -224,3 +224,18 @@ test("a potion fed to an ally: refused when its user's token is gone", async () 
     assert.equal(kyra.healed.length, healedBefore, "no healing without its user there");
     assert.equal(stateOf(card).status, "open");
 });
+
+// (Batch 14: a refund never past the maximum; a payer gone, the GMs told.)
+test("refundSpend: capped at the maximum; a missing payer is a GM record", async () => {
+    const { refundSpend } = await import("../scripts/spend.js");
+    const said = [];
+    const create = globalThis.ChatMessage.create;
+    globalThis.ChatMessage.create = async (data) => { said.push(data); return data; };
+    try {
+        const actor = { name: "Owner", system: { resources: { mythicPoints: { value: 3, max: 3 } } }, async update(data) { for (const [key, value] of Object.entries(data)) this.system.resources.mythicPoints.value = value; } };
+        await refundSpend(actor, { amount: 1, key: "mythicPoints", word: "Mythic Point" }, "Robe");
+        assert.equal(actor.system.resources.mythicPoints.value, 3);
+        assert.equal(await refundSpend(null, { amount: 1, key: "mythicPoints", word: "Mythic Point" }, "Robe", "Owner"), false);
+        assert.ok(said.at(-1).whisper && /isn't there to get back 1 Mythic Point/.test(said.at(-1).content));
+    } finally { globalThis.ChatMessage.create = create; }
+});

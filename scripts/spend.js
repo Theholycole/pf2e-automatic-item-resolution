@@ -105,12 +105,28 @@ export async function reserveSpend(actor, spend, itemName) {
     await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${had - amount} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
     return { amount, key, word };
 }
-export async function refundSpend(actor, points, itemName) {
-    if (!points || !actor) return;
+// (Batch 14: no more than the resource's maximum; a payer gone, a write refused or no room — the GMs told what's owed. → true when all of it
+// is back.)
+export async function refundSpend(actor, points, itemName, payerName = null) {
+    if (!points) return true;
+    const gms = (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
+    const plural = (n) => `${n} ${points.word}${n > 1 ? "s" : ""}`;
+    if (!actor) {
+        await ChatMessage.create({ whisper: gms, content: `<p><strong>${escape(itemName)}</strong> (GM): it didn't apply, but its payer${payerName ? ` (${escape(payerName)})` : ""} isn't there to get back ${plural(points.amount)}: add it by hand.</p>` }).catch(() => null);
+        return false;
+    }
     const now = pointsOf(actor, points.key);
-    await actor.update({ [`system.resources.${points.key}.value`]: now + points.amount }).catch(() => null);
-    const back = pointsOf(actor, points.key) === now + points.amount;
-    await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${back ? `the ${points.word} ${escape(actor.name)} spent is given back — it didn't apply` : `it didn't apply, but ${escape(actor.name)}'s ${points.word} couldn't be given back: the GM adds it by hand`}.</p>`, speaker: ChatMessage.getSpeaker({ actor }), ...(back ? {} : { whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id) }) }).catch(() => null);
+    const max = Number(actor.system?.resources?.[points.key]?.max);
+    const give = Math.max(0, Number.isFinite(max) ? Math.min(points.amount, max - now) : points.amount);
+    if (give > 0) await Promise.resolve(actor.update({ [`system.resources.${points.key}.value`]: now + give })).catch(() => null);
+    const back = give > 0 && pointsOf(actor, points.key) === now + give;
+    const all = back && give === points.amount;
+    const line = all ? `the ${points.word} ${escape(actor.name)} spent is given back — it didn't apply`
+        : back ? `it didn't apply; ${escape(actor.name)} gets back ${plural(give)} (at the maximum, the rest can't be held)`
+        : give === 0 ? `it didn't apply, but ${escape(actor.name)} is already at the maximum ${points.word}s, so none is given back`
+        : `it didn't apply, but ${escape(actor.name)}'s ${points.word} couldn't be given back: the GM adds it by hand`;
+    await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${line}.</p>`, speaker: ChatMessage.getSpeaker({ actor }), ...(all ? {} : { whisper: gms }) }).catch(() => null);
+    return all || (back && give < points.amount) || give === 0;
 }
 
 // A Mythic Point it gives back once its card applies (src/compiler/reduce.js readRegain, plan.item.regain: Preordained Spear's), up to its user's
