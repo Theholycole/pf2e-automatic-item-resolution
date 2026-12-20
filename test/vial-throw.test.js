@@ -33,7 +33,7 @@ function world(mode, { quantity = 1 } = {}) {
     };
     const errors = [];
     const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async (_kind, [data]) => { counts.made = data; return [region()]; } };
-    const token = { parent: scene, id: "t", x: 200, y: 200, width: 1, height: 1 };
+    const token = { parent: scene, id: "t", uuid: "Token.t", x: 200, y: 200, width: 1, height: 1 };
     const actor = { uuid: "Actor.A", name: "Alchemist", getActiveTokens: () => [token] };
     const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = 0; if (mode === "late") throw new Error("after the delete"); } };
     Object.assign(globalThis, {
@@ -42,11 +42,11 @@ function world(mode, { quantity = 1 } = {}) {
         ChatMessage: { getSpeaker() {}, create: async (data) => { if (mode === "chat") throw new Error("no chat"); return data; } },
         ui: { notifications: { info() {}, warn() {}, error: (text) => errors.push(text) } },
         game: { users: { filter: () => [] }, modules: { get: () => (mode === "missing" ? null : { api: { live: { startZone } } }) } },
-        fromUuid: async (uuid) => (live.has(uuid) ? {} : uuid === actor.uuid ? actor : uuid === vial.uuid && counts.stock ? vial : null)
+        fromUuid: async (uuid) => (live.has(uuid) ? {} : uuid === "Token.t" ? token : uuid === actor.uuid ? actor : uuid === vial.uuid && counts.stock ? vial : null)
     });
     const zone = (type) => ({ name: type, plan: { builtin: "zone", spendOnPlace: true, zone: { centre: "placed", area: { type, value: 5 }, damage: [{ when: "start", formulas: ["8[fire]"] }], lasts: { value: 1, unit: "minutes" } } } });
-    const card = () => {
-        let state = createWaysCard({ plan: { builtin: "ways", once: true, ways: [zone("square"), zone("burst")] }, item: { name: "Volatile Vial", uuid: vial.uuid }, user: { name: actor.name, actorUuid: actor.uuid } });
+    const card = ({ tokenUuid = null } = {}) => {
+        let state = createWaysCard({ plan: { builtin: "ways", once: true, ways: [zone("square"), zone("burst")] }, item: { name: "Volatile Vial", uuid: vial.uuid }, user: { name: actor.name, actorUuid: actor.uuid, ...(tokenUuid ? { tokenUuid } : {}) } });
         return { getFlag: () => state, update: async (data) => (state = Object.values(data)[1]) };
     };
     const use = (message, choice, extra = {}) => applyWaysCard(message, { choice, ...extra }, startItemZone);
@@ -160,4 +160,24 @@ test("a sent spot of another size isn't used: the GM places it instead", async (
     const message = card();
     await use(message, 1, { zoneSpot: { sceneId: "s", shapes: [{ type: "circle", x: 700, y: 300, radius: 5000 }] } });
     assert.equal(counts.picks, 1);
+});
+
+// (2026-12-20, Astra's batch-5 review, from its stale.mjs and offscreen.mjs: the GM on another scene.)
+test("a sent spot of another size with the GM away: not made, nothing used up, the card open", async () => {
+    const { counts, card, use } = world("offscene");
+    const message = card();
+    await use(message, 1, { zoneSpot: { sceneId: "s", shapes: [{ type: "circle", x: 900, y: 900, radius: 200 }] } });
+    const { made, ...rest } = counts;
+    assert.deepEqual(rest, { stock: 1, regions: 0, picks: 0 });
+    assert.equal(made, undefined);
+    assert.equal(message.getFlag().status, "open");
+    assert.match(message.getFlag().results.at(-1), /doesn't match it/);
+});
+
+test("the player's token with no canvas object (the GM's canvas elsewhere): placed where the player put it", async () => {
+    const { counts, card, use } = world("offscene");
+    const message = card({ tokenUuid: "Token.t" });
+    await use(message, 1, { zoneSpot: { sceneId: "s", shapes: [{ type: "circle", x: 900, y: 900, radius: 100, gridBased: true }] } });
+    assert.deepEqual([counts.stock, counts.regions, counts.made.shapes[0].x], [0, 1, 900]);
+    assert.equal(message.getFlag().results.at(-1), "burst: placed.");
 });

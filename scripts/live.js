@@ -12,6 +12,7 @@
 // - PF2e Effects are made here (their grade, rank and time are the item's); every
 //   other change goes through the ability module's api.live.applyChange.
 
+import { zoneSpotOf } from "../src/live/zone-spot.js";
 import { applyEndEarlyCard } from "./end-early.js";
 import { applyDropCard } from "./drop-held.js";
 import { triggeringMiss, withStrikeFormula } from "../src/live/strike-as.js";
@@ -745,7 +746,7 @@ async function onRequest(data) {
         : state.kind === "cast" ? { drinker: data.drinker, choice: Number.isInteger(data.choice) ? data.choice : null, targets: Array.isArray(data.targets) ? data.targets.map(String) : [] }
         : state.kind === "expose" || state.kind === "item-action" || state.kind === "reroll" ? { targets: Array.isArray(data.targets) ? data.targets.map(String) : [], ...(state.kind === "item-action" && Number.isInteger(data.choice) ? { choice: data.choice } : {}), ...(state.kind === "expose" && Number.isInteger(data.damageChoice) ? { damageChoice: data.damageChoice } : {}), ...(state.kind === "expose" && Number.isInteger(data.attackChoice) ? { attackChoice: data.attackChoice } : {}), ...(state.kind === "expose" && Number.isInteger(data.checkChoice) ? { checkChoice: data.checkChoice } : {}), ...(state.kind === "expose" && data.scaled !== undefined && data.scaled !== null ? { scaled: String(data.scaled) } : {}), ...(state.kind === "expose" && data.critical === true ? { critical: true } : {}) }
         : state.kind === "toggle" ? { choice: Number.isInteger(data.choice) ? data.choice : null }
-        : state.kind === "ways" ? { choice: Number.isInteger(data.choice) ? data.choice : null, ...(data.zoneSpot && typeof data.zoneSpot.sceneId === "string" && Array.isArray(data.zoneSpot.shapes) ? { zoneSpot: { sceneId: data.zoneSpot.sceneId, shapes: data.zoneSpot.shapes, ...(Array.isArray(data.zoneSpot.levels) ? { levels: data.zoneSpot.levels.map(String) } : {}), ...(data.zoneSpot.elevation ? { elevation: data.zoneSpot.elevation } : {}) } } : {}) }
+        : state.kind === "ways" ? { choice: Number.isInteger(data.choice) ? data.choice : null, ...(zoneSpotOf(data.zoneSpot) ? { zoneSpot: zoneSpotOf(data.zoneSpot) } : {}) }
         : state.kind === "structure" ? { choice: Number.isInteger(data.choice) ? data.choice : null, destination: data.destination && Number.isFinite(Number(data.destination.x)) && Number.isFinite(Number(data.destination.y)) ? { x: Number(data.destination.x), y: Number(data.destination.y) } : null }
         : state.kind === "table" ? {}
         : state.kind === "take" ? { targets: Array.isArray(data.targets) ? data.targets.map(String) : [] }

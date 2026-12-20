@@ -45,7 +45,9 @@ async function applyWaysCardNow(message, { choice = null, zoneSpot = null } = {}
     const way = state.plan.ways[index];
     const actor = await fromUuid(state.user.actorUuid).catch(() => null);
     if (!actor) throw new Error(`${state.user.name} isn't there any more.`);
-    const token = state.user.tokenUuid ? (await fromUuid(state.user.tokenUuid).catch(() => null))?.object ?? null : actor.getActiveTokens?.(true)?.[0] ?? null;
+    // (2026-12-20, Astra's batch-5 review: with the GM's canvas on another scene the token has no object; a zone needs only its document.)
+    const tokenDocument = state.user.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null;
+    const token = state.user.tokenUuid ? tokenDocument?.object ?? (way.plan.builtin === "zone" ? tokenDocument : null) : actor.getActiveTokens?.(true)?.[0] ?? null;
     const data = state.item.data ?? { name: state.item.name, system: {} };
     const used = { data: { ...data, uuid: data.uuid ?? state.item.uuid ?? null, name: `${state.item.name} (${way.name})`, system: { ...(data.system ?? {}), description: { value: way.html } } }, actor };
     // (A way used so often, Hunter's Dawn's Locate once a day: its own uses on the item, as an activation's are — the GM warned past them.)
