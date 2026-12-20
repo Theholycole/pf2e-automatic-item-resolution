@@ -32,7 +32,7 @@ function world(mode, { quantity = 1 } = {}) {
         return made;
     };
     const errors = [];
-    const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async () => [region()] };
+    const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async (_kind, [data]) => { counts.made = data; return [region()]; } };
     const token = { parent: scene, id: "t", x: 200, y: 200, width: 1, height: 1 };
     const actor = { uuid: "Actor.A", name: "Alchemist", getActiveTokens: () => [token] };
     const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = 0; if (mode === "late") throw new Error("after the delete"); } };
@@ -49,7 +49,7 @@ function world(mode, { quantity = 1 } = {}) {
         let state = createWaysCard({ plan: { builtin: "ways", once: true, ways: [zone("square"), zone("burst")] }, item: { name: "Volatile Vial", uuid: vial.uuid }, user: { name: actor.name, actorUuid: actor.uuid } });
         return { getFlag: () => state, update: async (data) => (state = Object.values(data)[1]) };
     };
-    const use = (message, choice) => applyWaysCard(message, { choice }, startItemZone);
+    const use = (message, choice, extra = {}) => applyWaysCard(message, { choice, ...extra }, startItemZone);
     return { counts, card, use, errors };
 }
 
@@ -143,4 +143,21 @@ test("the area's card fails to post: the area stays, the vial is used up, the GM
     assert.deepEqual(counts, { stock: 0, regions: 1, picks: 1 });
     assert.match(message.getFlag().results.at(-1), /card couldn't be posted; end it by deleting its region/);
     assert.match(errors[0], /Regions layer/);
+});
+
+// (2026-12-20: a player's throw, placed on their client — the GM's side makes it where they put it, its own kind and size kept.)
+test("placed on the player's client: made at that spot with no placing on the GM's canvas; vial used up", async () => {
+    const { counts, card, use } = world("normal");
+    const message = card();
+    await use(message, 1, { zoneSpot: { sceneId: "s", shapes: [{ type: "circle", x: 700, y: 300, radius: 100, gridBased: true }] } });
+    const { made, ...rest } = counts;
+    assert.deepEqual(rest, { stock: 0, regions: 1, picks: 0 });
+    assert.deepEqual([made.shapes[0].type, made.shapes[0].x, made.shapes[0].y], ["circle", 700, 300]);
+});
+
+test("a sent spot of another size isn't used: the GM places it instead", async () => {
+    const { counts, card, use } = world("normal");
+    const message = card();
+    await use(message, 1, { zoneSpot: { sceneId: "s", shapes: [{ type: "circle", x: 700, y: 300, radius: 5000 }] } });
+    assert.equal(counts.picks, 1);
 });

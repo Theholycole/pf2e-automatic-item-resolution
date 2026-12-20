@@ -686,6 +686,21 @@ function wireCard(message, html) {
                 }
                 choices.destination = destination;
             }
+            // (A way that's an area to place, a thrown vial's: placed on the presser's own canvas, then sent — the GM's client makes it there.
+            // Called off: nothing sent. 2026-12-20, Astra's batch-4 review.)
+            if (state.kind === "ways") {
+                const way = state.plan.ways?.[choices.choice ?? state.choice ?? 0];
+                const pickZone = game.modules.get("pf2e-automatic-ability-resolution")?.api?.live?.pickZone;
+                if (way?.plan?.builtin === "zone" && way.plan.zone?.centre === "placed" && pickZone && !isActiveGM()) {
+                    const token = state.user.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : (await fromUuid(state.user.actorUuid).catch(() => null))?.getActiveTokens?.(true)?.[0] ?? null;
+                    const spot = token ? await pickZone({ item: { name: `${state.item.name} (${way.name})` }, plan: way.plan, sourceToken: token }) : null;
+                    if (!spot) {
+                        button.disabled = false;
+                        return;
+                    }
+                    choices.zoneSpot = spot;
+                }
+            }
             if (((state.kind === "expose" && !state.own) || (state.kind === "cast" && needsTargets(state.plan, state.plan.choices?.[choices.choice ?? state.choice ?? 0])) || (state.kind === "item-action" && state.plan?.action?.targeted) || (state.kind === "reroll" && state.plan?.reroll?.who === "companion") || (state.kind === "fortune" && state.plan?.bonus?.recipient === "target")) && !choices.targets?.length) throw new Error("Target the creatures first.");
             if (isActiveGM()) await applyByKind(message, state, choices);
             else if (!game.users.activeGM) throw new Error("No GM is connected to apply it.");
@@ -729,7 +744,8 @@ async function onRequest(data) {
         : state.kind === "poison" ? { weapon: data.weapon }
         : state.kind === "cast" ? { drinker: data.drinker, choice: Number.isInteger(data.choice) ? data.choice : null, targets: Array.isArray(data.targets) ? data.targets.map(String) : [] }
         : state.kind === "expose" || state.kind === "item-action" || state.kind === "reroll" ? { targets: Array.isArray(data.targets) ? data.targets.map(String) : [], ...(state.kind === "item-action" && Number.isInteger(data.choice) ? { choice: data.choice } : {}), ...(state.kind === "expose" && Number.isInteger(data.damageChoice) ? { damageChoice: data.damageChoice } : {}), ...(state.kind === "expose" && Number.isInteger(data.attackChoice) ? { attackChoice: data.attackChoice } : {}), ...(state.kind === "expose" && Number.isInteger(data.checkChoice) ? { checkChoice: data.checkChoice } : {}), ...(state.kind === "expose" && data.scaled !== undefined && data.scaled !== null ? { scaled: String(data.scaled) } : {}), ...(state.kind === "expose" && data.critical === true ? { critical: true } : {}) }
-        : state.kind === "toggle" || state.kind === "ways" ? { choice: Number.isInteger(data.choice) ? data.choice : null }
+        : state.kind === "toggle" ? { choice: Number.isInteger(data.choice) ? data.choice : null }
+        : state.kind === "ways" ? { choice: Number.isInteger(data.choice) ? data.choice : null, ...(data.zoneSpot && typeof data.zoneSpot.sceneId === "string" && Array.isArray(data.zoneSpot.shapes) ? { zoneSpot: { sceneId: data.zoneSpot.sceneId, shapes: data.zoneSpot.shapes, ...(Array.isArray(data.zoneSpot.levels) ? { levels: data.zoneSpot.levels.map(String) } : {}), ...(data.zoneSpot.elevation ? { elevation: data.zoneSpot.elevation } : {}) } } : {}) }
         : state.kind === "structure" ? { choice: Number.isInteger(data.choice) ? data.choice : null, destination: data.destination && Number.isFinite(Number(data.destination.x)) && Number.isFinite(Number(data.destination.y)) ? { x: Number(data.destination.x), y: Number(data.destination.y) } : null }
         : state.kind === "table" ? {}
         : state.kind === "take" ? { targets: Array.isArray(data.targets) ? data.targets.map(String) : [] }

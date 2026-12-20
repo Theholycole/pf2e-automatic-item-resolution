@@ -38,7 +38,7 @@ export async function postWaysCard({ message, plan, used, actor, token }) {
 export function applyWaysCard(message, options = {}, postCardFor) {
     return serially(message?.id ? `ways:${message.id}` : message, () => applyWaysCardNow(message, options, postCardFor));
 }
-async function applyWaysCardNow(message, { choice = null } = {}, postCardFor) {
+async function applyWaysCardNow(message, { choice = null, zoneSpot = null } = {}, postCardFor) {
     const state = stateOf(message);
     if (!state || state.kind !== "ways" || state.status !== "open") return null;
     const index = Number.isInteger(choice) && state.plan.ways[choice] ? choice : state.choice ?? 0;
@@ -51,7 +51,8 @@ async function applyWaysCardNow(message, { choice = null } = {}, postCardFor) {
     // (A way used so often, Hunter's Dawn's Locate once a day: its own uses on the item, as an activation's are — the GM warned past them.)
     // (Ways that share their uses by a key, Spear of the Destroyer's Flame's two ties of its soul: frequencyKey.)
     if (way.frequency?.max && state.item.uuid) await countWay(state.item.uuid, `${way.plan?.item?.activation?.index ?? 0}:${way.frequencyKey ?? index}`, way.frequency, `${state.item.name} (${way.name})`);
-    const result = await postCardFor({ message: null, plan: way.plan, used, actor, token });
+    // (Where its user placed its area, on their client: scripts/live.js wireCard.)
+    const result = await postCardFor({ message: null, plan: zoneSpot && way.plan.builtin === "zone" ? { ...way.plan, zoneSpot } : way.plan, used, actor, token });
     // (An area its user called off placing, the ability module's zone with no Region made: the card stays as it was, to pick again.)
     // (2026-12-20: told why — the scene to view, or nothing left to throw (the card closed) — and instructions by hand told apart from an area made.)
     const manual = way.plan.builtin === "zone" && result?.manual;
