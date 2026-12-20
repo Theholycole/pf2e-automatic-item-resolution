@@ -715,7 +715,7 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
         let choice = await retryChoice(now, note, unknownPayment);
         if (unknownPayment && choice === "again") choice = null;
         // (Batch 17: the GM's "already paid" remembered on the card — a later retry neither asks again nor charges.)
-        if (choice === "again-paid") { paidByGM = true; choice = "again"; await Promise.resolve(fresh.update({ [`flags.${MODULE_ID}.${FLAG}.spent`]: true })).catch(() => null); }
+        if (choice === "again-paid") { paidByGM = true; choice = "again"; await Promise.resolve(fresh.update({ [`flags.${MODULE_ID}.${FLAG}.spent`]: true })).catch(() => null); if (!stateOf(freshCard(message))?.spent) ui.notifications?.warn?.(`${now.item?.name ?? "Item"}: "already paid" couldn't be saved on the card — if this retry fails again, you'll be asked again.`); }
         else if (choice === "again-charge") choice = "again";
         const flag = `flags.${MODULE_ID}.${FLAG}`;
         if (choice === "mark") {
