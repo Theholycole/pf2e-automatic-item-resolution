@@ -83,7 +83,8 @@ function vialCard([thrown, , lasts], _plan, { item, info, base }, extra = []) {
     if (!damage) return null;
     const formula = `${damage[1]}[${damage[2]}]`;
     const areas = [{ type: "square", value: 5 }, ...[...words.matchAll(/@Template\[type:burst\|distance:(\d+)\]/g)].map((found) => ({ type: "burst", value: Number(found[1]) }))].sort((a, b) => (a.type === b.type ? a.value - b.value : a.type === "square" ? -1 : 1));
-    const zone = (area) => zoneCard(zoneOf({ area, centre: "placed", range: Number(thrown[1]), lasts: timeOf(lasts[1], lasts[2]), hazard: { formulas: [formula] }, damage: [{ when: "start", formulas: [formula] }], notes: [`Hazardous fire where the vial lands, in place of its usual effect: ${damage[1]} ${damage[2]} damage to a creature moving into it and to one starting its turn there.`, ...extra] }));
+    // (Thrown, it's gone: one of the stack used up once its area is placed — none when the placing is called off. scripts/zones.js.)
+    const zone = (area) => ({ ...zoneCard(zoneOf({ area, centre: "placed", range: Number(thrown[1]), lasts: timeOf(lasts[1], lasts[2]), hazard: { formulas: [formula] }, damage: [{ when: "start", formulas: [formula] }], notes: [`Hazardous fire where the vial lands, in place of its usual effect: ${damage[1]} ${damage[2]} damage to a creature moving into it and to one starting its turn there.`, ...extra] })), spendOnPlace: true });
     if (areas.length === 1) return zone(areas[0]);
     return waysCard(areas.map((area) => wayOf(area.type === "square" ? "One 5-foot square" : `A ${area.value}-foot burst`, zone(area), { base, info })));
 }

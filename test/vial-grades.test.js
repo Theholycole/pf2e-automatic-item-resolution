@@ -68,3 +68,11 @@ test("ownerOf passes only alterations aimed at an item's slug", () => {
     const passed = owner(5, [{ key: "ActiveEffectLike" }, ...GRADES, FIELD], [QUICKENED]).ownerAlterations;
     assert.deepEqual(passed, [...GRADES, FIELD]);
 });
+
+// (2026-12-20, Foundry: a thrown vial was never used up.) Every way, and the single square, is used up once its area is placed.
+test("a thrown vial's areas are marked to use one up when placed", () => {
+    const low = compileActivations(vial("Volatile Vial", VIAL_TEXT, GRADES, 3), {})[0].plan;
+    const high = compileActivations(vial("Volatile Vial", VIAL_TEXT, GRADES, 18), {})[0].plan;
+    assert.equal(low.spendOnPlace, true);
+    assert.deepEqual(high.ways.map((way) => way.plan.spendOnPlace), [true, true, true]);
+});

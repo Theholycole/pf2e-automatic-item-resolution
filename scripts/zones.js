@@ -74,6 +74,9 @@ export async function startItemZone({ plan: given, used, actor, token, userId = 
         if (plan.zone?.exceptTraits?.length) await exceptTerrain(plan.zone, item, (token?.document ?? token)?.parent, before).catch((error) => console.error(`${MODULE_ID} | selective terrain`, error));
         // (Its light at the zone, Spark Wafer's: scripts/placed-light.js.)
         if (plan.zone?.light) await lightZone(plan.zone.light, plan.zone.lasts, { scene: (token?.document ?? token)?.parent ?? canvas.scene, item }).catch((error) => console.error(`${MODULE_ID} | zone light`, error));
+        // (A thrown item that's gone once its area lands, Volatile Vial's: one used up when the ability module says it placed a Region —
+        // nothing when the placing was called off, or with an ability module that doesn't say.)
+        if (plan.spendOnPlace && started?.regions?.length && used.data.uuid) await spendOne(used.data.uuid).catch((error) => console.error(`${MODULE_ID} | used up`, error));
         return started;
     }
     const what = plan.zone?.once ? "Set the snare in a square within reach; the first creature to enter it attempts its save." : "Mark its area on the scene.";
@@ -82,6 +85,15 @@ export async function startItemZone({ plan: given, used, actor, token, userId = 
         whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id),
         content: `<p><strong>${used.data.name}</strong>: ${what} (the ability module's zones aren't there to place it).</p>`
     });
+}
+
+// One of an item's stack used up, the last deleted (a thrown vial).
+async function spendOne(uuid) {
+    const owned = await fromUuid(uuid).catch(() => null);
+    if (!owned?.actor) return;
+    const quantity = Number(owned.system?.quantity) || 1;
+    if (quantity > 1) await owned.update({ "system.quantity": quantity - 1 });
+    else await owned.delete();
 }
 
 // The zone's Regions made since then (the ability module's, for this item): each movement-cost behaviour flagged with the core's selective

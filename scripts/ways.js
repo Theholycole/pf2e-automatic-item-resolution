@@ -42,11 +42,16 @@ export async function applyWaysCard(message, { choice = null } = {}, postCardFor
     if (!actor) throw new Error(`${state.user.name} isn't there any more.`);
     const token = state.user.tokenUuid ? (await fromUuid(state.user.tokenUuid).catch(() => null))?.object ?? null : actor.getActiveTokens?.(true)?.[0] ?? null;
     const data = state.item.data ?? { name: state.item.name, system: {} };
-    const used = { data: { ...data, name: `${state.item.name} (${way.name})`, system: { ...(data.system ?? {}), description: { value: way.html } } }, actor };
+    const used = { data: { ...data, uuid: data.uuid ?? state.item.uuid ?? null, name: `${state.item.name} (${way.name})`, system: { ...(data.system ?? {}), description: { value: way.html } } }, actor };
     // (A way used so often, Hunter's Dawn's Locate once a day: its own uses on the item, as an activation's are — the GM warned past them.)
     // (Ways that share their uses by a key, Spear of the Destroyer's Flame's two ties of its soul: frequencyKey.)
     if (way.frequency?.max && state.item.uuid) await countWay(state.item.uuid, `${way.plan?.item?.activation?.index ?? 0}:${way.frequencyKey ?? index}`, way.frequency, `${state.item.name} (${way.name})`);
-    await postCardFor({ message: null, plan: way.plan, used, actor, token });
+    const result = await postCardFor({ message: null, plan: way.plan, used, actor, token });
+    // (An area its user called off placing, the ability module's zone with no Region made: the card stays as it was, to pick again.)
+    if (way.plan.builtin === "zone" && Array.isArray(result?.regions) && !result.regions.length) {
+        const kept = { ...state, choice: index, results: [...state.results, `${way.name}: not placed.`] };
+        return message.update({ content: waysCardHTML(kept, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: kept });
+    }
     // (A way that isn't one of the activation's uses, Tengu Feather Fan's cantrip: the use activating it counted given back.)
     if (way.refund && state.item.uuid) await refundWay(state.item.uuid, way.plan);
     // (Used once, a snare's crafted choice: closed; and one of so many uses, Hook Chain's, once they're spent.)
