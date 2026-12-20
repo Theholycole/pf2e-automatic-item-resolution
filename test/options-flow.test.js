@@ -225,7 +225,9 @@ test("Cauthooj Bagpipes' Disorienting Fugue: a critical success's immunity an ho
     const pipes = planOf("Cauthooj Bagpipes");
     assert.deepEqual([pipes.immunityLonger, pipes.selfAttack, pipes.trigger.immunity.duration, Boolean(pipes.partial)], [{ criticalSuccess: { value: 1, unit: "hours" } }, { degrees: ["criticalFailure"] }, { value: 1, unit: "minutes" }, false]);
     const { longerImmunity, selfAttacks } = await import("../scripts/after-ends.js");
-    const saved = { fromUuid: globalThis.fromUuid };
+    // (2026-12-20, Astra's batch-9 review 8: the self-attack reads game.user's damage dialog setting — set here, put back after.)
+    const saved = { fromUuid: globalThis.fromUuid, game: globalThis.game };
+    globalThis.game = { ...(globalThis.game ?? {}), user: { settings: { showDamageDialogs: false } } };
     const updates = [];
     const applied = [];
     const immune = { flags: { "pf2e-automatic-ability-resolution": { immunity: { slug: pipes.trigger.immunity.slug } } }, update: async (data) => updates.push(data) };
