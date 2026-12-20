@@ -271,3 +271,36 @@ test("Chromatic Robe: a lost uncertain record — Apply again pays with the held
         assert.equal(owner.created.length, effects, `${start} ${choice}`);
     }
 });
+
+// (Batch 16: no record of the payment — its GM record gone — nothing charged on a guess: a plain Apply again is refused; the GM's "already
+// paid" applies it with no new charge.)
+test("Chromatic Robe: payment unknown — Apply again needs the GM to say paid or charge", async () => {
+    const { activate } = await import("../scripts/activations.js");
+    const { applyMessage } = await import("../scripts/live.js");
+    for (const [choice, points, effects] of [["again", 1, 0], ["again-paid", 1, 1], ["again-charge", 0, 1]]) {
+        const owner = foundry.makeActor({ id: `unk${choice}`, name: "Owner", owners: ["player"] });
+        foundry.place(owner, 0, 0);
+        const item = foundry.giveItem(owner, source("Chromatic Robe"));
+        owner.system.resources.mythicPoints = { value: 2, max: 3 };
+        const before = foundry.messages.length;
+        await activate(item.uuid, 0, "player");
+        await activate(item.uuid, 0, "player");
+        const card = foundry.messages.slice(before).find((message) => message.flags[MODULE_ID]?.card);
+        const outsider = foundry.makeActor({ id: `unkl${choice}`, name: "Lurker", owners: [] });
+        foundry.place(outsider, 400, 0);
+        const write = card.update.bind(card);
+        const original = owner.createEmbeddedDocuments.bind(owner);
+        owner.createEmbeddedDocuments = async () => { await outsider.applyDamage({ damage: 1 }); throw new Error("no effect"); };
+        card.update = async (patch) => ("content" in patch || !Object.keys(patch).every((key) => key.endsWith(".applying")) ? card : write(patch));
+        await applyMessage(card.id, { resistType: 0 }).catch(() => null);
+        owner.createEmbeddedDocuments = original;
+        card.update = write;
+        for (const message of foundry.messages) if (message.flags?.[MODULE_ID]?.uncertainOf === card.id) delete message.flags[MODULE_ID].attempt;
+        const saved = globalThis.foundry;
+        globalThis.foundry = { ...(saved ?? {}), applications: { api: { DialogV2: { wait: async () => choice } } } };
+        try { await applyMessage(card.id, { resistType: 0 }).catch(() => null); }
+        finally { globalThis.foundry = saved; }
+        assert.equal(owner.system.resources.mythicPoints.value, points, choice);
+        assert.equal(owner.created.length, effects, choice);
+    }
+});

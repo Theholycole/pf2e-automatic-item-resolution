@@ -674,19 +674,25 @@ async function markUncertain(message, landed, held = null, attempt = null) {
 }
 // (Batch 15: the GMs' record of a partial attempt — the card's link to it, or, the card's write lost, the record naming that card and that very
 // attempt, not yet settled. Never an older attempt's.)
+// (Batch 16: one test for the card's link and the search alike — this card, this attempt, unsettled; a link to an older one falls to the search.)
 function uncertainNote(message, now) {
-    if (now.uncertain?.noteId) return game.messages.get(now.uncertain.noteId) ?? null;
     if (!now.applying) return null;
-    return [...(game.messages?.contents ?? game.messages?.values?.() ?? [])].find((entry) => { const flag = entry.flags?.[MODULE_ID]; return flag?.uncertainOf === message.id && flag.attempt === now.applying && !flag.settled; }) ?? null;
+    const current = (entry) => { const flag = entry?.flags?.[MODULE_ID]; return Boolean(flag && flag.uncertainOf === message.id && flag.attempt === now.applying && !flag.settled); };
+    const linked = now.uncertain?.noteId ? game.messages.get(now.uncertain.noteId) : null;
+    if (current(linked)) return linked;
+    return [...(game.messages?.contents ?? game.messages?.values?.() ?? [])].find(current) ?? null;
 }
 const settleNote = (note) => (note ? Promise.resolve(note.update?.({ [`flags.${MODULE_ID}.settled`]: true })).catch(() => null) : null);
-async function retryChoice(now, note = null) {
+async function retryChoice(now, note = null, unknownPayment = false) {
     if (!game.user.isGM) return null;
     const DialogV2 = globalThis.foundry?.applications?.api?.DialogV2;
     const landed = note?.flags?.[MODULE_ID]?.landed ?? null;
     const words = landed ? landedWords(landed) : null;
-    const content = `<p>Applying this card failed partway before.${words ? ` Written to while it applied: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}</p>`;
-    if (DialogV2?.wait) return DialogV2.wait({ window: { title: now.item?.name ?? "Item" }, content, buttons: [{ action: "mark", label: "Mark applied", default: true }, { action: "again", label: "Apply again" }, ...(now.uncertain || note ? [{ action: "none", label: "Nothing landed" }] : []), { action: "cancel", label: "Cancel" }], rejectClose: false }).catch(() => null);
+    // (Batch 16: a point cost whose payment there's no record of — the GM says whether it was paid; nothing charged on a guess.)
+    const content = `<p>Applying this card failed partway before.${words ? ` Written to while it applied: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}${unknownPayment ? " Whether its cost was already spent isn't recorded: check the user's points, then say which." : ""}</p>`;
+    const again = unknownPayment ? [{ action: "again-paid", label: "Apply again (already paid)" }, { action: "again-charge", label: "Apply again (charge it now)" }] : [{ action: "again", label: "Apply again" }];
+    if (DialogV2?.wait) return DialogV2.wait({ window: { title: now.item?.name ?? "Item" }, content, buttons: [{ action: "mark", label: "Mark applied", default: true }, ...again, ...(now.uncertain || note || unknownPayment ? [{ action: "none", label: "Nothing landed" }] : []), { action: "cancel", label: "Cancel" }], rejectClose: false }).catch(() => null);
+    if (unknownPayment) return null;
     return (await DialogV2?.confirm?.({ window: { title: now.item?.name ?? "Item" }, content: `${content}<p>Apply it again?</p>` }).catch(() => false)) ? "again" : null;
 }
 const PARTLY = "it may have partly applied, but its card couldn't record it; the GM checks before it's applied again.";
@@ -695,6 +701,7 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
     const now = stateOf(fresh) ?? state;
     let heldBefore = null;
     let noteBefore = null;
+    let paidByGM = false;
     if (now.status && now.status !== "open") throw new Error("It was already applied.");
     // (Batch 13: a card that applied partway before — only a GM's own press, on that GM's screen, decides; anyone else is told so.)
     if (now.applying) {
@@ -703,7 +710,12 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
         // (Batch 15: what that attempt held — on the card, or on the GMs' record when the card's write was lost.)
         heldBefore = now.uncertain?.held ?? note?.flags?.[MODULE_ID]?.held ?? null;
         noteBefore = note;
-        const choice = await retryChoice(now, note);
+        const costs = spendOf(now, choices);
+        const unknownPayment = Boolean(costs && !costs.spellSlot && !now.spent && !heldBefore);
+        let choice = await retryChoice(now, note, unknownPayment);
+        if (unknownPayment && choice === "again") choice = null;
+        if (choice === "again-paid") { paidByGM = true; choice = "again"; }
+        else if (choice === "again-charge") choice = "again";
         const flag = `flags.${MODULE_ID}.${FLAG}`;
         if (choice === "mark") {
             // (Batch 15: settled — the uncertainty gone, the point it held kept spent.)
@@ -721,6 +733,7 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
             const after = stateOf(freshCard(message));
             if (after?.applying || after?.uncertain) throw new Error("its card couldn't be reopened; nothing changed — try again.");
             await settleNote(note);
+            if (!held && unknownPayment) ui.notifications?.warn?.(`${now.item?.name ?? "Item"}: reopened. No record says whether its cost was spent — give it back by hand if it was.`);
             if (held) await queueOn(payerJobs, held.payer, async () => refundSpend(await fromUuid(held.payer).catch(() => null), held.points, now.item?.name ?? "The item", held.payerName ?? null));
             return null;
         }
@@ -734,7 +747,7 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
     const clear = () => freshCard(message).update(prior ? { [`flags.${MODULE_ID}.${FLAG}.applying`]: prior.applying } : { [`flags.${MODULE_ID}.${FLAG}.-=applying`]: null, [`flags.${MODULE_ID}.${FLAG}.-=uncertain`]: null }).catch(() => null);
     const context = { attempt, landed: [], held: null };
     // (Batch 15: a point an earlier attempt still holds pays for this one — never a second debit for the same use.)
-    const paying = heldBefore && !now.spent ? { ...now, spent: true } : now;
+    const paying = (heldBefore || paidByGM) && !now.spent ? { ...now, spent: true } : now;
     try {
         const done = await withImmunityGuard(fresh, paying, choices, (given) => applyPaid(fresh, paying, given, context));
         if (stateOf(freshCard(message))?.status === "open" && context.landed.length) {
