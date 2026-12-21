@@ -301,3 +301,44 @@ test("Ebon Marionette: its user's named token gone — refused, no other copy of
     assert.equal(foundry.posted.length, before);
     assert.match(foundry.notifications.at(-1), /token isn't there any more/);
 });
+
+// (UI sweep 12-21: the Sustain card's last-save picker and Apply are the GMs'; its owner sees a waiting line. The first card stays the owner's.)
+test("Ebon Marionette's Sustain card: no picker or Apply for its owner, a waiting line instead; the GM keeps both", async () => {
+    const card = await marionette();
+    await send({ action: "apply", messageId: card.id, targets: [joe.token.uuid] });
+    const sustain = latestCard();
+    assert.equal(sustain.flags[MODULE_ID].card.gate, "gm-failed");
+    const fakeRoot = () => {
+        const removed = [];
+        const appended = [];
+        const picker = { closest: () => ({ remove: () => removed.push("picker") }) };
+        const footer = { remove: () => removed.push("footer") };
+        const root = { dataset: {}, append: (node) => appended.push(node.textContent),
+            querySelector: (selector) => selector === "footer.aar-controls" ? footer : selector === "select[data-air-field='last']" ? picker : null,
+            querySelectorAll: () => [] };
+        return { html: { querySelector: (selector) => (selector === ".pf2e-air-card" ? root : null) }, removed, appended };
+    };
+    const oldDocument = globalThis.document;
+    globalThis.document = { ...(oldDocument ?? {}), createElement: () => ({}) };
+    const [render] = foundry.hooks.get("renderChatMessageHTML");
+    foundry.actAs("player");
+    const owner = fakeRoot();
+    const { restrictSustain } = await import("../scripts/live.js");
+    assert.match(sustain.content, /data-air-action="apply">Apply</);
+    try {
+        restrictSustain(sustain, owner.html);
+        assert.deepEqual(owner.removed.sort(), ["footer", "picker"]);
+        render(sustain, owner.html);
+    } finally { foundry.actAs("gm"); }
+    assert.deepEqual(owner.removed.sort(), ["footer", "picker"]);
+    assert.deepEqual(owner.appended, ["Waiting for the GM to confirm the last save."]);
+    const gm = fakeRoot();
+    try { render(sustain, gm.html); } catch { /* the GM's wiring goes on to its buttons, which the double hasn't */ }
+    assert.deepEqual(gm.removed, []);
+    // (The first card: its owner may still apply it.)
+    foundry.actAs("player");
+    const first = fakeRoot();
+    try { render(card, first.html); } catch { /* past the gate */ } finally { foundry.actAs("gm"); }
+    globalThis.document = oldDocument;
+    assert.equal(first.appended.includes("Waiting for the GM to confirm the last save."), false);
+});

@@ -8,7 +8,7 @@ import { compileActivations } from "../src/compiler/permanent.js";
 import { equipmentEffectIndex } from "../src/compiler/degree-effects.js";
 import { etchedRuneActivations, runeIndex } from "../src/compiler/runes.js";
 import { etchedCritRiders } from "../src/compiler/rune-strikes.js";
-import { applyMessage, postCardFor, setUpLivePlay } from "./live.js";
+import { applyMessage, postCardFor, restrictSustain, setUpLivePlay } from "./live.js";
 import { activate } from "./activations.js";
 import { setUpGenericItems } from "./generic-items.js";
 import { setUpPlacedLights } from "./placed-light.js";
@@ -143,6 +143,7 @@ const handles = (item) => handlesItem(dataOf(item), { claims });
 
 // Its settings: Hero Points for the Mythic Points items cost (scripts/spend.js).
 Hooks.once("init", () => {
+    Hooks.on("renderChatMessageHTML", restrictSustain);
     registerSpendSettings();
     registerItemDCSettings();
 });

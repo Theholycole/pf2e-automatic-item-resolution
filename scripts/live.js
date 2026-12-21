@@ -813,6 +813,14 @@ const applyPaid = async (message, state, choices, context = null) => {
     });
 };
 
+// Chat can render before the ready hook finishes indexing the packs. Restrict
+// GM-only Sustain controls immediately. wireCard also handles later renders.
+export function restrictSustain(message, html) {
+    if (game.user?.isGM) return;
+    const state = stateOf(message);
+    if (state?.gate === "gm-failed" && state.bound && state.status === "open") wireCard(message, html);
+}
+
 function wireCard(message, html) {
     const state = stateOf(message);
     if (!state || !APPLY[state.kind]) return;
@@ -820,6 +828,16 @@ function wireCard(message, html) {
     if (!root || root.dataset.airWired) return;
     root.dataset.airWired = "true";
     if (state.status !== "open") return;
+    // (UI sweep 12-21: Ebon Marionette's Sustain waits on the GM's word on the last save — its picker and Apply the GMs' alone; its owner told so.)
+    if (state.gate === "gm-failed" && state.bound && !game.user.isGM) {
+        root.querySelector("footer.aar-controls")?.remove();
+        root.querySelector("select[data-air-field='last']")?.closest("p")?.remove();
+        const hint = document.createElement("p");
+        hint.className = "aar-hint";
+        hint.textContent = "Waiting for the GM to confirm the last save.";
+        root.append(hint);
+        return;
+    }
     if (!mayApply(state)) {
         root.querySelector("footer.aar-controls")?.remove();
         // The drinker as text, not a choice; the splash ticks read-only.
