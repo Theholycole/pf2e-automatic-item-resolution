@@ -15,13 +15,11 @@ const ABILITY_ID = "pf2e-automatic-ability-resolution";
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
 const runtime = [...walk(path.join(ROOT, "scripts")), ...walk(path.join(ROOT, "src"))].filter((file) => file.endsWith(".js"));
 
-test("the manifest: core required, the ability module only recommended", () => {
+test("only Core is required and activation does not suggest optional modules", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "module.json"), "utf8"));
     const requires = manifest.relationships.requires.map((entry) => entry.id);
-    const recommends = manifest.relationships.recommends.map((entry) => entry.id);
-    assert.ok(requires.includes("pf2e-resolution-core"));
-    assert.ok(!requires.includes(ABILITY_ID));
-    assert.ok(recommends.includes(ABILITY_ID));
+    assert.deepEqual(requires, ["pf2e-resolution-core"]);
+    assert.deepEqual(manifest.relationships.recommends ?? [], []);
 });
 
 test("no runtime file reaches into the ability module's files except the readers' guarded import", () => {
