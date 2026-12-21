@@ -14,10 +14,10 @@
 
 import { withCastFlatCheck } from "./after-ends.js";
 import { readBombCloud } from "./bomb-cloud.js";
-import { STAGE_CONDITIONS, readConditions, readDuration } from "../../../pf2e-automatic-ability-resolution/src/compiler/inline.js";
-import { readPenalties } from "../../../pf2e-automatic-ability-resolution/src/compiler/checks.js";
+import { STAGE_CONDITIONS, readConditions, readDuration } from "../ability-readers.js";
+import { readPenalties } from "../ability-readers.js";
 import { MODEL_VERSION } from "../../../pf2e-resolution-core/src/model/constants.js";
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { plainText } from "./rows.js";
 import { withWhilePersistent } from "./primed.js";
 import { asAbility } from "./ability-shape.js";

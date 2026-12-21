@@ -31,7 +31,7 @@
 //   failure, the hit deals no damage.
 // Each sentence read is no longer a note. Pure.
 
-import { readAffliction } from "../../../pf2e-automatic-ability-resolution/src/compiler/afflictions.js";
+import { readAffliction } from "../ability-readers.js";
 import { itemDuration } from "./rows.js";
 
 const IGNITE = /^You must succeed at a DC (\d+) flat check for the (\w+) to ignite successfully when it hits\.$/i;

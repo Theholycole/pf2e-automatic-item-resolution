@@ -5,7 +5,7 @@
 // (The use is played on the active GM's client — a consumable's PF2e Use, a sheet's Activate sent there —, so a player's pick is asked of
 // their client over the module's socket and its answer awaited: pickFor, answerPick — 2026-10-27.)
 
-import { CORE_PACKS } from "../../pf2e-automatic-ability-resolution/src/compiler/gm-fallback.js";
+import { CORE_PACKS } from "../src/ability-readers.js";
 import { pickCandidates } from "../src/live/conjured.js";
 import { MODULE_ID } from "./foundry.js";
 

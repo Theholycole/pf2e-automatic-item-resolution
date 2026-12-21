@@ -17,7 +17,9 @@ async function checkAuras(combatant, at) {
     const token = combatant?.token?.object ?? combatant?.token ?? null;
     const actor = combatant?.actor;
     const postCard = game.modules.get(ABILITY_ID)?.api?.live?.postCard;
-    if (!token || !actor || !postCard || !canvas?.ready) return;
+    if (!token || !actor || !canvas?.ready) return;
+    // (Independence 12-21: without the ability module's cards, each aura that applies is told to the GM to roll by hand.)
+    const byHand = [];
     const placeable = token.object ?? token;
     const grid = { size: canvas.grid.size, gridFeet: canvas.dimensions?.distance ?? 5 };
     const facts = { at, conditions: (actor.conditions?.contents ?? actor.itemTypes?.condition ?? []).map((condition) => condition.slug), effects: (actor.itemTypes?.effect ?? []).map((effect) => effect.slug).filter(Boolean), abilities: [...(actor.itemTypes?.action ?? []), ...(actor.itemTypes?.feat ?? [])].flatMap((entry) => [entry.slug ?? entry.system?.slug, slugOf(entry.name)]).filter(Boolean) };
@@ -30,11 +32,15 @@ async function checkAuras(combatant, at) {
                 const name = effect.flags[MODULE_ID].from ?? effect.name;
                 // (Its item the Effect's origin item — PF2e's effect.origin is the origin actor, and a save rolled with an actor as its item
                 // throws in PF2e's Check.roll: 2026-10-29, found live —, else the Effect itself.)
+                if (!postCard) { byHand.push(`${name}: ${placeable.name ?? actor.name}${aura.plan?.resolution?.check ? ` — DC ${aura.plan.resolution.check.against?.value ?? "?"} ${aura.plan.resolution.check.statistic ?? ""} save` : ""}`); continue; }
                 await postCard({ plan: aura.plan, item: { name, uuid: effect.system?.context?.origin?.item ?? effect.uuid ?? null }, sourceActor: bearer.actor, sourceToken: bearer, tokens: [placeable], cause: `${name}: ${aura.label ?? "its save"}` });
             }
         }
     }
+    if (byHand.length) await ChatMessage.create({ whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id), content: `<p><strong>Auras at the ${at} of ${escape(placeable.name ?? actor.name)}'s turn</strong> (resolve by hand; PF2e Automatic Ability Resolution isn't active):</p><ul>${byHand.map((line) => `<li>${escape(line)}</li>`).join("")}</ul>` });
 }
+
+const escape = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 export function setUpTurnAuras() {
     Hooks.on("pf2e.startTurn", (combatant) => {

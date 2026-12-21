@@ -103,7 +103,7 @@ import { plateShield } from "./shield-temp.js";
 import { endSpeedPenalties, granterOf, sparedBy } from "./speed-penalties.js";
 import { replacedBy } from "./until-rest.js";
 import { degreeOf } from "../src/compiler/consumables.js";
-import { reflectable } from "../../pf2e-automatic-ability-resolution/src/live/reflect.js";
+import { reflectable } from "../src/ability-readers.js";
 
 const SPELL_MODULE_ID = "pf2e-automatic-resolution";
 
@@ -1042,7 +1042,7 @@ async function reflectBack(state, targets) {
     const aimed = (await Promise.all((targets ?? []).map((uuid) => fromUuid(uuid).catch(() => null)))).filter(Boolean);
     const cast = casting?.reaimable && userToken ? casting.reaimable({ reflect: state.plan.reflect, userToken }) : null;
     const who = { actorUuid: actor?.uuid ?? state.user.actorUuid, tokenUuid: userToken?.uuid ?? null, name: state.user.name };
-    const card = (game.messages?.contents ?? []).filter((message) => reflectable(message.getFlag?.(ABILITY_ID, "card"), state.plan.reflect, who)).at(-1) ?? null;
+    const card = (game.messages?.contents ?? []).filter((message) => reflectable(message.flags?.[ABILITY_ID]?.card, state.plan.reflect, who)).at(-1) ?? null;
     if (cast && (!card || cast.timestamp >= (Number(card.timestamp) || 0))) {
         const turned = await casting.reaim({ reflect: state.plan.reflect, userToken, targets: aimed, item: { name: state.item.name, uuid: state.item.uuid ?? null } });
         if (turned) {

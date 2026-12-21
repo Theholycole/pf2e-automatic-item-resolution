@@ -3,7 +3,7 @@
 // that degree that has the condition is marked. When PF2e deletes that condition from it (its timed Effect gone, its value down to 0) and it
 // has none of it left, the active GM's client gives it the next condition for its time, the mark used up.
 
-import { immunityEffect } from "../../pf2e-automatic-ability-resolution/src/live/auras.js";
+import { immunityEffect } from "../src/ability-readers.js";
 import { afterEndsEffectSource, afterEndsMarkSource, castFlatCheckSource } from "../src/live/card.js";
 import { ABILITY_ID, MODULE_ID, isActiveGM } from "./foundry.js";
 

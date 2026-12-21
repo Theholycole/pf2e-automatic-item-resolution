@@ -4,7 +4,7 @@
 // (src/live/auras.js immunityEffect, flagged under its id), so its save cards and zones, which hold to plan.trigger.immunity themselves,
 // see the same one.
 
-import { immunityEffect, isImmune } from "../../pf2e-automatic-ability-resolution/src/live/auras.js";
+import { immunityEffect, isImmune } from "../src/ability-readers.js";
 import { recipientOf } from "../src/live/card.js";
 import { ABILITY_ID, MODULE_ID, isActiveGM, stateOf } from "./foundry.js";
 

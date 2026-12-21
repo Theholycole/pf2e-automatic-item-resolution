@@ -7,7 +7,7 @@
 // within the radius of the one hit (the healing and PF2e's Effect, or the save); whether the creature hit is in it its user's (the card's targets,
 // its "Use my targets"). Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { MODEL_VERSION } from "../../../pf2e-resolution-core/src/model/constants.js";
 
 const HIT = /\bMake a Strike with the [\w' -]+?\. If it hits, the [\w' -]+? generates a magical effect determined by the note you produced\b/i;

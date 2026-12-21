@@ -6,7 +6,7 @@
 // emanation attached to its user's token (or placed where it's thrown), its save at "start" or "end" (and "enter") — the ability
 // compiler's plan of that sentence, as the target's — for its time; what else the text says, its notes. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { durationIn } from "./rows.js";
 
 const AURA = /(?:^|[.;]\s+|\band\s+|\bEffect\s+)((?:Any|Each|A|any|each|a)(?: breathing)? creature that (begins|starts|ends) its turn|Creatures that (begin|start|end) their turn) (?:within (?:@Template\[[^\]]*\]\{)?(\d+) feet\}? of you|(adjacent to you)|in the (?:aura|area))( or moves into the area)? ((?:must (?:succeed at|attempt|make) an? @Check\[(?:fortitude|reflex|will)\b[^\]]*\](?:\{[^}]*\})? save(?:@UUID\[[^\]]*\]\{[^}]*\}|[^.@])*|takes @Damage\[(?:[^\[\]]|\[[^\]]*\])*\](?:\{[^}]*\})? damage \(@Check\[(?:fortitude|reflex|will)\b[^\]]*\](?:\{[^}]*\})? save\)|becomes (?:@UUID\[[^\]]*\]\{[A-Z][a-z]+(?: \d)?\}|[A-Z][a-z]+(?: \d)?) \(@Check\[(?:fortitude|reflex|will)\b[^\]]*\](?:\{[^}]*\})? negates\)))(?: and is then temporarily immune\b[^.]*)?\./;

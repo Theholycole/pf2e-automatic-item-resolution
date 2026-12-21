@@ -7,7 +7,7 @@
 // reading of that row). The Athletics check in its place, the difficult terrain of a failure, a creature already in it starting a
 // move, and the webbing's own statistics are notes. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { MODEL_VERSION } from "../../../pf2e-resolution-core/src/model/constants.js";
 import { allyAreaRow } from "./rows.js";
 

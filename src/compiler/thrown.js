@@ -7,7 +7,7 @@
 // the target's AC; a hit's damage (doubled on a critical hit) and conditions; the save its hit then calls for, plan.thenSave (the same
 // card's second step at the creature hit). What else it says — splash, a flat check to ignite, who it works on — notes. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { MODEL_VERSION } from "../../../pf2e-resolution-core/src/model/constants.js";
 import { riderRow } from "./bombs.js";
 

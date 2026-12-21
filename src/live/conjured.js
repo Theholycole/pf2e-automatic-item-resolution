@@ -3,7 +3,7 @@
 // weaknesses it lacks, its size, its Strikes gone —, and the creature its user picks first when the text lets them choose (plan.pick: one
 // of the compendiums' creatures with those traits, of that level or lower, as the ability module's summon picks them). Pure.
 
-import { pickable } from "../../../pf2e-automatic-ability-resolution/src/live/conjure.js";
+import { pickable } from "../ability-readers.js";
 
 // PF2e's creature types (a trait a creature has one or two of).
 export const CREATURE_TYPES = new Set(["humanoid", "animal", "undead", "plant", "construct", "fey", "beast", "fiend", "dragon", "celestial", "elemental", "fungus", "ooze", "aberration", "giant", "spirit", "monitor", "dream", "astral", "time", "ethereal", "petitioner"]);

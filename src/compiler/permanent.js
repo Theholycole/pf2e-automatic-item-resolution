@@ -9,7 +9,7 @@ import { alliesMovePlan, moveActionsPlan, ownMovePlan } from "./move-actions.js"
 import { afterEffectPlan, withAfterApplied, withAfterEnds, withCastFlatCheck, withFelledReward, withSaveAfterApplied, withSlain } from "./after-ends.js";
 import { withToggleOff, withToggleOn } from "./toggle-off.js";
 import { withFormExtras } from "./form-extras.js";
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { MODEL_VERSION } from "../../../pf2e-resolution-core/src/model/constants.js";
 import { actionTypeOf, triggerOn } from "./activation.js";
 import { forTargets, othersTargeting, targetedRecipient, allyAreaPlan, castPlan, checkGated, effectLinks, fitPlan, ownPlan, withStatedHealing } from "./consumables.js";

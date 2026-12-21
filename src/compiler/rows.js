@@ -11,7 +11,7 @@
 // Balance" or "saving throws against diseases" is narrower than any selector, so it's left out rather than given
 // too widely (the user's rule: never apply a rule wrongly; a note says it instead).
 
-import { inlineTags, readableText } from "../../../pf2e-automatic-ability-resolution/src/compiler/inline.js";
+import { inlineTags, readableText } from "../ability-readers.js";
 
 const CONDITIONS = ["blinded", "clumsy", "concealed", "confused", "controlled", "dazzled", "deafened", "drained", "enfeebled", "fascinated", "fatigued", "fleeing", "frightened", "grabbed", "hidden", "immobilized", "invisible", "off-guard", "paralyzed", "petrified", "prone", "quickened", "restrained", "sickened", "slowed", "stunned", "stupefied", "unconscious", "undetected"];
 const WORD_NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, ten: 10, an: 1, a: 1 };

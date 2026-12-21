@@ -3,6 +3,7 @@
 // plan for a consumable from registry.planFor(item), and plays the items'
 // confirmation cards after PF2e's own Use (scripts/live.js, docs/design.md).
 
+import { BASIC_ACTIONS, compileBasicActions } from "../src/ability-readers.js";
 import { compileItem, handlesItem, spellEffectIndex, spellIndex } from "../src/compiler/index.js";
 import { compileActivations } from "../src/compiler/permanent.js";
 import { equipmentEffectIndex } from "../src/compiler/degree-effects.js";
@@ -102,7 +103,10 @@ const ABILITY_ID = "pf2e-automatic-ability-resolution";
 const SPELL_ID = "pf2e-automatic-resolution";
 
 // The ability module's compiled basic actions (the riders some items' text names).
-const basicActions = () => game.modules.get(ABILITY_ID)?.api?.basicActions ?? {};
+// (Independence 12-21: without the ability module active, PF2e's basic actions compiled here, with the same readers — src/ability-readers.js.)
+let ownBasicActions = {};
+const abilityApi = () => (game.modules.get(ABILITY_ID)?.active ? game.modules.get(ABILITY_ID)?.api ?? null : null);
+const basicActions = () => abilityApi()?.basicActions ?? ownBasicActions;
 // PF2e's spell Effects by spell name ("the effects of Haste" → Spell Effect: Haste), from its spell-effects pack's index.
 let spellEffects = {};
 // PF2e's spells by name (a cast in words: "The armor casts mislead"), from its spells pack's index.
@@ -154,6 +158,17 @@ Hooks.once("pf2eResolutionCoreReady", (core) => {
 });
 
 Hooks.once("ready", async () => {
+    if (!abilityApi()?.basicActions) {
+        try {
+            const pack = game.packs.get("pf2e.actionspf2e") ?? game.packs.get("pf2e.actions");
+            const index = pack ? await pack.getIndex({ fields: ["system.slug"] }) : [];
+            const items = [];
+            for (const entry of index) if (BASIC_ACTIONS.includes(entry.system?.slug)) items.push(await pack.getDocument(entry._id));
+            ownBasicActions = compileBasicActions(items);
+        } catch (error) {
+            console.warn(`${MODULE_ID} | PF2e's basic actions couldn't be compiled.`, error);
+        }
+    }
     try {
         const pack = game.packs.get("pf2e.spell-effects");
         spellEffects = pack ? spellEffectIndex([...(await pack.getIndex())]) : {};

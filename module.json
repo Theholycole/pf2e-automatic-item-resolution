@@ -38,18 +38,18 @@
         "compatibility": {
           "minimum": "0.8.0"
         }
-      },
-      {
-        "id": "pf2e-automatic-ability-resolution",
-        "type": "module",
-        "reason": "An item's saves, afflictions and effects are read by the ability module's compiler.",
-        "manifest": "https://github.com/Theholycole/pf2e-automatic-ability-resolution/releases/latest/download/module.json",
-        "compatibility": {
-          "minimum": "0.9.5"
-        }
       }
     ],
     "recommends": [
+      {
+        "id": "pf2e-automatic-ability-resolution",
+        "type": "module",
+        "reason": "Optional. When it's active, item saves, afflictions, zones and other cards are posted and applied through its cards, and its own readers are reused. Without it this module uses its built-in copy of those readers and tells the GM what to roll or mark by hand.",
+        "manifest": "https://github.com/Theholycole/pf2e-automatic-ability-resolution/releases/latest/download/module.json",
+        "compatibility": {
+          "minimum": "0.10.0"
+        }
+      },
       {
         "id": "pf2e-automatic-resolution",
         "type": "module",

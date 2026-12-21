@@ -14,7 +14,7 @@ In Foundry's setup screen, **Add-on Modules → Install Module**, paste this man
 https://github.com/Theholycole/pf2e-automatic-item-resolution/releases/latest/download/module.json
 ```
 
-Foundry offers to install the modules it requires (the core and the ability module) too. Enable it in the world with them.
+Foundry offers to install the module it requires, PF2e Resolution Core, too. Enable it in the world with it. PF2e Automatic Ability Resolution is recommended but optional (see [Without the ability module](#without-the-ability-module)).
 
 ## In play
 
@@ -88,14 +88,23 @@ The module's compendium, **PF2e Automatic Item Resolution**, has two items that 
 Foundry 14 with the PF2e system 8.5 or later, plus:
 
 - [PF2e Resolution Core](https://github.com/Theholycole/PF2e-Automation-Core) v0.7.8 or later, which resolves the plans (and keeps damage materials such as silver, a creature's Perception, skill or Lore check against an item's DC, and resistances or immunities an item's damage ignores);
-- [PF2e Automatic Ability Resolution](https://github.com/Theholycole/pf2e-automatic-ability-resolution) v0.9.5 or later, whose compiler reads the item text and whose save cards, conjured creatures, zones (and the areas snares leave; saves, damage and Effects only for some creatures — by trait, condition or side —, saves on leaving or on a Strike into the zone, Effects that linger), condition floors and conditions that last as long as a persistent damage the item cards use.
+- Optional: [PF2e Automatic Ability Resolution](https://github.com/Theholycole/pf2e-automatic-ability-resolution) v0.10.0 or later. When it's active, its save cards, conjured creatures, zones (and the areas placed for them) and conditions are used, and this module reuses its own text readers. Without it, see below.
 - Optional: [PF2e Automatic Environment Resolution](https://github.com/Theholycole/pf2e-automatic-environment-resolution) 0.2.2 or later, which applies what the items do about its weather and falls, and places the buildings and walls items raise: protection from heat and cold, falls made shorter or harmless, and fog, rain or wind ignored. Its ignored difficult terrain from ice, snow and plants is PF2e's own rule, which it honours.
 
 [PF2e Automatic Spell Resolution](https://github.com/Theholycole/pf2e-automatic-spell-resolution) (v0.11.0 or later) casts the spells items cast, and the items it acts on itself (its `claims`) are left to it. On an item it claims only for an item spellshape or an item cast, its other activations are this module's. Without it, a cast card says to cast the spell by hand. [Pseudo Afflictions](https://foundryvtt.com/packages/pseudo-afflictions) runs a poison's stages once its save card hands them on.
 
+## Without the ability module
+
+This module works with PF2e Resolution Core alone. It ships its own copy of the ability module's text readers (`src/vendor/ability/`, taken unchanged from ability release 0.10.0 by `tools/vendor-ability.mjs`; `VENDOR.json` lists the commit and each file's hash), so every item compiles the same way.
+
+- **Which copy is used:** when PF2e Automatic Ability Resolution 0.10.0 or later is active, its own readers are used (the browser already has them loaded, so nothing is loaded twice). If it isn't installed, isn't active, is older, or its readers don't load or don't match what this module needs, the built-in copy is used as one set.
+- **This module's own cards** (bombs, poisons and elixirs, casts, ways, focus, fortune, conjuring and the rest) work the same either way.
+- **What needs the ability module's cards:** some item effects hand off to the ability module's save cards, zones and condition changes. These include a weapon rider's save, a bomb's cloud, a poison's save on a hit, a rune's save, a trail or aura, and a focus reminder. Without the ability module, each of these is told to the GM as a line on the card or a whisper (the DC and save, or what to mark), to roll or mark by hand. Nothing is spent twice and nothing is dropped silently.
+- **Basic actions** named by item text (a Trip, a Demoralize) are compiled from PF2e's actions pack by this module when the ability module isn't there to supply them.
+
 ## Development
 
-- **The compiler** (`src/compiler/`, pure) turns an item into a plan for the core. It reads the text with the ability module's compiler and adds what the item's own data says: who drinks it, the healing PF2e rolls, its linked PF2e Effect or a spell's Effect at the item's rank, its own row, or a note.
+- **The compiler** (`src/compiler/`, pure) turns an item into a plan for the core. It reads the text with the ability module's compiler (the active ability module's, or this module's copy of it: `src/ability-readers.js`) and adds what the item's own data says: who drinks it, the healing PF2e rolls, its linked PF2e Effect or a spell's Effect at the item's rank, its own row, or a note.
   - `bombs.js`: splash, riders and saves.
   - `snares.js`: zones.
   - `generic-spellgun.js`: a spell's plan on a spellgun's hit, heightened to its rank; `gun-staff.js`: a firearm and a staff merged.

@@ -8,7 +8,7 @@
 // no roll. A rider only against some creatures ("the undead", "the giant", "a target that's taking persistent bleed damage",
 // "a creature that's already stupefied") says so, for live play to check. PF2e itself rolls the runes' damage. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { etchedKeys } from "./runes.js";
 import { ownerDCs } from "./item-data.js";
 import { wielderCritRiders } from "./wielder-riders.js";

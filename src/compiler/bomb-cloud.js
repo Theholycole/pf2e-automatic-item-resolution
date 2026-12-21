@@ -6,7 +6,7 @@
 // (onMiss: a plain miss too, when PF2e rolls no damage — scripts/bombs.js posts the card from the attack roll then). Its own breathing
 // and silver words, and what the filings do to the creature hit, are notes. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { damageMaterial } from "./materials.js";
 import { durationIn } from "./rows.js";
 

@@ -60,7 +60,7 @@ export async function applyFocusCard(message) {
             const duration = focus.lost === "turn-end" ? { mode: "fixed", value: 0, unit: "rounds", expiry: "turn-end", anchor: "source-turn" } : null;
             const abilityState = { plan: state.plan, ability: { name: state.item.name, uuid: state.item.uuid ?? null }, source: { actorUuid: state.user.actorUuid, tokenUuid: state.user.tokenUuid ?? null, name: state.user.name }, targets: [{ id: USER_ID, actorUuid: state.user.actorUuid, tokenUuid: state.user.tokenUuid ?? null, name: state.user.name }] };
             await applyChange({ op: "effect", target: USER_ID, effect: { kind: "note", note: { label: word, text: focusText(focus, word), duration } } }, abilityState).catch((error) => lines.push(`Couldn't add its note: ${error.message}`));
-        }
+        } else if (focus.only) lines.push(`${word}: ${focusText(focus, word)} (track it by hand).`);
     }
     const next = { ...state, status: "applied", results: lines };
     return message.update({ content: focusCardHTML(next, { canApply: true }), [`flags.${MODULE_ID}.${FLAG}`]: next });

@@ -11,7 +11,7 @@
 import { withGrantedAction } from "./granted-action.js";
 import { withStrikeLines } from "./strike-lines.js";
 import { withWardingSeal } from "./warding-seal.js";
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { litAreaPlan } from "./lit-area.js";
 import { weakenedAroundPlan } from "./weakened-around.js";
 import { withActionLimit, withCastNotes, withGmCalls, withHonestPartial, withUntracedRules, withZoneUntraced } from "./honest.js";

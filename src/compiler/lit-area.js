@@ -6,7 +6,7 @@
 // incense; its penalties for those inside with PF2e's predicates (zone.modifiers[i].predicate), its rules for the creatures with a trait
 // (zone.inside), its save for its maker too (zone.saves[i].own). What else it says is the zone's notes, the plan partial. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 
 const LIT = /\bYou activate the (candle|incense) by lighting it\b/i;
 const BURNS = /\bOnce lit, the (?:candle|incense) burns for (\d+) (minute|hour|round)s?\b/i;

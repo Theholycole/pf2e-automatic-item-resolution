@@ -7,7 +7,7 @@
 // pull away from or toward that creature (not its user) is its rows' forcedMovement, the entry's moveFrom "target": the ability module's
 // card measures it from the creature hit (its postCard's moveFrom, ability 0.9.2, 2026-10-25); before that, the note it was (byHand). Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 import { MODEL_VERSION } from "../../../pf2e-resolution-core/src/model/constants.js";
 
 const HIT = /\b(?:When an activated [\w' -]+? hits a (?:target|creature)|centered on the creature hit)\b/i;

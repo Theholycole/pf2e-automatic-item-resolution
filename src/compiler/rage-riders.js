@@ -6,7 +6,7 @@
 // on a critical hit at a creature its predicate fits, the ability module's save card at it, the DC its user's class DC. Its war cry
 // ("destroy warmachines") is flavor. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 
 const none = () => ({ damage: { mode: "none", multiplier: 0, sourceComponentIds: [] }, effects: [], modifiers: [] });
 const MINUTE = { mode: "fixed", value: 1, unit: "minutes", expiry: "turn-start", anchor: "effect-start" };

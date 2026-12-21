@@ -5,7 +5,7 @@
 // 60e5ff9): the ability compiler reads the rows as a Will save's, and the statistic is then Perception. Off-guard "against the Strike"
 // lasts the turn, only to its user's attacks (the core's scope); the Step and the Strike are its user's own, a line of the card. Pure.
 
-import { compileAbility } from "../../../pf2e-automatic-ability-resolution/src/compiler/index.js";
+import { compileAbility } from "../ability-readers.js";
 
 // (Its other parameters too: Purloining Cloak's "@Check[perception|dc:38|name:Detect Reaction|showDC:all]".)
 const CHECK = /\bthe (?:target|triggering (?:creature|enemy)) attempts an? @Check\[perception\|dc:(\d+)(?:\|[^\]]*)?\](?:\{[^}]*\})? check(?: before you roll)?\./i;
