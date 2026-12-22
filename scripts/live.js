@@ -737,19 +737,19 @@ function uncertainNote(message, now) {
 }
 const settleNote = (note) => (note ? Promise.resolve(note.update?.({ [`flags.${MODULE_ID}.settled`]: true })).catch(() => null) : null);
 // (Astra's fourth 12-22 recheck: the resources at issue named — a spell slot, points, or both.)
-function unknownWhat(state) {
-    const spend = state?.plan?.spend ?? {};
+function unknownWhat(spend) {
     const slot = Boolean(spend.spellSlot);
-    const points = Object.keys(spend).some((key) => key !== "spellSlot");
+    const points = Number(spend.mythicPoints) > 0;
     return slot && points ? "spell slots and points" : slot ? "spell slots" : "points";
 }
-async function retryChoice(now, note = null, unknownPayment = false) {
+async function retryChoice(now, note = null, unknownCost = null) {
     if (!game.user.isGM) return null;
     const DialogV2 = globalThis.foundry?.applications?.api?.DialogV2;
     const landed = note?.flags?.[MODULE_ID]?.landed ?? null;
     const words = landed ? landedWords(landed) : null;
     // (Batch 16: a point cost whose payment there's no record of — the GM says whether it was paid; nothing charged on a guess.)
-    const content = `<p>Applying this card failed partway before.${words ? ` Written to while it applied: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}${unknownPayment ? " Whether its cost was already spent isn't recorded: check the user's ${unknownWhat(now)}, then say which." : ""}</p>`;
+    const unknownPayment = Boolean(unknownCost);
+    const content = `<p>Applying this card failed partway before.${words ? ` Written to while it applied: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}${unknownPayment ? ` Check the user's ${unknownWhat(unknownCost)} and confirm whether the cost was already paid.` : ""}</p>`;
     const again = unknownPayment ? [{ action: "again-paid", label: "Apply again (already paid)" }, { action: "again-charge", label: "Apply again (charge it now)" }] : [{ action: "again", label: "Apply again" }];
     if (DialogV2?.wait) return DialogV2.wait({ window: { title: now.item?.name ?? "Item" }, content, buttons: [{ action: "mark", label: "Mark applied", default: true }, ...again, ...(now.uncertain || note || unknownPayment ? [{ action: "none", label: "Nothing landed" }] : []), { action: "cancel", label: "Cancel" }], rejectClose: false }).catch(() => null);
     if (unknownPayment) return null;
@@ -772,7 +772,7 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
         noteBefore = note;
         const costs = spendOf(now, choices);
         const unknownPayment = Boolean(costs && !now.spent && !heldBefore);
-        let choice = await retryChoice(now, note, unknownPayment);
+        let choice = await retryChoice(now, note, unknownPayment ? costs : null);
         if (unknownPayment && choice === "again") choice = null;
         // (Batch 17: the GM's "already paid" remembered on the card — a later retry neither asks again nor charges.)
         if (choice === "again-paid") { paidByGM = true; choice = "again"; await Promise.resolve(fresh.update({ [`flags.${MODULE_ID}.${FLAG}.spent`]: true })).catch(() => null); if (!stateOf(freshCard(message))?.spent) ui.notifications?.warn?.(`${now.item?.name ?? "Item"}: "already paid" couldn't be saved on the card — if this retry fails again, you'll be asked again.`); }

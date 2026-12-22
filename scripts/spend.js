@@ -38,13 +38,13 @@ const pointsOf = (actor, key) => Number(actor?.system?.resources?.[key]?.value) 
 // a prepared entry's first prepared spell not yet expended, or a spontaneous (or flexible) entry's slot left. → { entry, rank, at } or null.
 export function slotOf(actor, spellSlot) {
     if (!actor || !spellSlot) return null;
-    const entries = (actor.itemTypes?.spellcastingEntry ?? []).filter((entry) => ["prepared", "spontaneous"].includes(entry.system?.prepared?.value));
+    const entries = (actor.itemTypes?.spellcastingEntry ?? []).filter((entry) => slotMode(entry) !== null);
     const ranks = Number.isInteger(spellSlot.rank) ? [spellSlot.rank] : Array.from({ length: 11 - (Number(spellSlot.min) || 1) }, (unused, index) => (Number(spellSlot.min) || 1) + index);
     for (const rank of ranks) {
         for (const entry of entries) {
             const slot = entry.system?.slots?.[`slot${rank}`];
             if (!slot || !(Number(slot.max) > 0)) continue;
-            const prepared = entry.system.prepared.value === "prepared" && !entry.system.prepared.flexible;
+            const prepared = slotMode(entry) === "prepared";
             if (prepared) {
                 const at = (slot.prepared ?? []).findIndex((entryOf) => entryOf?.id && !entryOf.expended);
                 if (at >= 0) return { entry, rank, at };
@@ -123,7 +123,12 @@ async function reserveSlotNow(actor, spend, itemName) {
 // (Astra's fourth 12-22 recheck: a slot given back only to the entry it came from — its id when the receipt has one, a unique name only for
 // a receipt without —, with that rank still there and paid the same way: a prepared spell's place, or a pool of slots (spontaneous or
 // flexible). Anything else left as it is, the GMs told; the caller goes on to give back the points.)
-const slotMode = (entry) => (entry?.system?.prepared?.value === "prepared" && !entry.system.prepared.flexible ? "prepared" : "pooled");
+function slotMode(entry) {
+    const prepared = entry?.system?.prepared;
+    if (prepared?.value === "spontaneous") return "pooled";
+    if (prepared?.value === "prepared") return prepared.flexible ? "pooled" : "prepared";
+    return null;
+}
 export const slotReceipt = (found) => (found ? { entryId: found.entry?.id ?? null, entryName: found.entry?.name ?? null, rank: found.rank, at: found.at, spellId: found.spellId ?? null, mode: found.at === null ? "pooled" : "prepared" } : null);
 export function refundSlotReceipt(actor, receipt, itemName) {
     if (!receipt) return Promise.resolve(true);
@@ -138,7 +143,7 @@ export function refundSlotReceipt(actor, receipt, itemName) {
 function slotMismatch(found) {
     if (!found.entry) return "the spellcasting entry it came from can't be found";
     const slot = found.entry.system?.slots?.[`slot${found.rank}`];
-    if (!slot) return `that entry has no rank ${found.rank} slots now`;
+    if (!(Number(slot?.max) > 0)) return `that entry has no rank ${found.rank} slots now`;
     const mode = found.mode ?? (found.at === null ? "pooled" : "prepared");
     if (slotMode(found.entry) !== mode) return "that entry is now prepared another way";
     return null;
@@ -173,7 +178,11 @@ async function refundSlotNow(actor, found, itemName) {
         return back;
     }
     const now = Number(slot.value);
-    const give = Number.isFinite(Number(slot.max)) ? Math.min(now + 1, Number(slot.max)) : now + 1;
+    if (!Number.isFinite(now) || now < 0 || now > Number(slot.max)) {
+        await tell(`check ${who}'s rank ${found.rank} slots by hand. The recorded balance is outside the current range and was left unchanged`, false);
+        return false;
+    }
+    const give = Math.min(now + 1, Number(slot.max));
     if (give === now) { await tell(`it didn't apply, but ${who}'s rank ${found.rank} slots are already full, so none is given back`, false); return true; }
     await Promise.resolve(found.entry.update({ [`${path}.value`]: give })).catch(() => null);
     const back = Number(read().value) === give;

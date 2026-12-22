@@ -373,3 +373,33 @@ test("Astra's third 12-22 recheck (vetoed writes): a spell slot held by a partia
         assert.equal(owner.created.length, effects, `${start} ${choice}`);
     }
 });
+
+test("Unknown payment names the effective cost, including the chosen cast", async () => {
+    const { activate } = await import("../scripts/activations.js");
+    const { applyMessage } = await import("../scripts/live.js");
+    const owner = foundry.makeActor({ id: "promptCost", name: "Owner", owners: ["player"] });
+    foundry.place(owner, 0, 0);
+    owner.system.resources.mythicPoints = { value: 2, max: 3 };
+    const item = foundry.giveItem(owner, source("Chromatic Robe"));
+    const before = foundry.messages.length;
+    await activate(item.uuid, 0, "player");
+    await activate(item.uuid, 0, "player");
+    const card = foundry.messages.slice(before).find((message) => message.flags[MODULE_ID]?.card);
+    const state = card.flags[MODULE_ID].card;
+    state.applying = "missing-receipt";
+    const saved = globalThis.foundry;
+    const slot = { spellSlot: { rank: 3 } }, points = { mythicPoints: 1 };
+    try {
+        for (const [cost, expected] of [[slot, "spell slots"], [points, "points"], [{ ...slot, ...points }, "spell slots and points"], [null, "spell slots"]]) {
+            state.plan.spend = cost;
+            if (!cost) {
+                state.kind = "cast";
+                state.plan.choices = [{ spend: points }, { spend: slot }];
+            }
+            let prompt = "";
+            globalThis.foundry = { ...saved, applications: { api: { DialogV2: { wait: async ({ content }) => { prompt = content; return "cancel"; } } } } };
+            await applyMessage(card.id, { choice: 1 }).catch(() => null);
+            assert.ok(prompt.includes(`Check the user's ${expected} and confirm`), prompt);
+        }
+    } finally { globalThis.foundry = saved; }
+});

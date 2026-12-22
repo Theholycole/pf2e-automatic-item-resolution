@@ -125,6 +125,12 @@ test("Astra's fourth 12-22 recheck: a slot receipt goes back only to its own ent
     const cases = {};
     const run = async (name, list, given = receipt) => { entries = list; cases[name] = await refundSlotReceipt(actor, given, "Test"); };
     const same = { value: 1, max: 3 }, other = { value: 0, max: 3 }, flexible = { value: 1, max: 3 }, fixed = { value: 1, max: 3 }, noId = { value: 1, max: 3 };
+    for (const [casting, max] of [["focus", 3], ["innate", 3], ["spontaneous", 0], ["spontaneous", 1]]) {
+        const pool = { value: 2, max };
+        entries = [make("original", pool, casting)];
+        assert.equal(await refundSlotReceipt(actor, receipt, "Test"), false);
+        assert.equal(pool.value, 2);
+    }
     await run("same", [make("original", same)]);
     await run("replaced", [make("other", other)]);
     await run("flexible", [make("original", flexible, "prepared", { flexible: true })]);
