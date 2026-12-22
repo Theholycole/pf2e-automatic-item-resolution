@@ -29,3 +29,57 @@ test("a point cost on a zone: never taken when a Requirement refuses first", asy
     assert.equal(actor.system.resources.mythicPoints.value, 2);
     assert.equal(actor.updates.length, 0, "no write at all");
 });
+
+// (Astra's 12-22 recheck 4: a paid zone or creature that comes to nothing gives its cost back; a hand-off to the GM keeps it; a spell slot too.)
+const placed = (extra = {}) => ({ builtin: "zone", spend: { mythicPoints: 1 }, zone: { centre: "placed", area: { type: "burst", value: 5 }, lasts: { value: 1, unit: "minutes" } }, ...extra });
+const plainUsed = { data: { name: "Test Charm", uuid: null, system: { description: { value: "" } } } };
+async function withLive(foundry, name, value, run) {
+    const had = Object.prototype.hasOwnProperty.call(foundry.ability.live, name), was = foundry.ability.live[name];
+    if (value === undefined) delete foundry.ability.live[name]; else foundry.ability.live[name] = value;
+    try { return await run(); } finally { if (had) foundry.ability.live[name] = was; else delete foundry.ability.live[name]; }
+}
+test("Astra's 12-22 recheck 4: a zone placement called off ({ regions: [], message: null }) or dismissed (null) gives the point back; a Region placed keeps it", async () => {
+    const foundry = await fakeFoundry();
+    const actor = payer(foundry, "rr4-zone");
+    await withLive(foundry, "startZone", async () => ({ regions: [], message: null }), () => postCardFor({ plan: placed(), used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(actor.system.resources.mythicPoints.value, 2, "called off: back");
+    await withLive(foundry, "startZone", async () => null, () => postCardFor({ plan: placed(), used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(actor.system.resources.mythicPoints.value, 2, "nothing back: back");
+    await withLive(foundry, "startZone", async () => ({ regions: [{ uuid: "Region.r" }] }), () => postCardFor({ plan: placed(), used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(actor.system.resources.mythicPoints.value, 1, "placed: spent");
+});
+test("Astra's 12-22 recheck 4: marking it by hand (no ability module) is a hand-off and keeps the point", async () => {
+    const foundry = await fakeFoundry();
+    const actor = payer(foundry, "rr4-manual");
+    const result = await withLive(foundry, "startZone", undefined, () => postCardFor({ plan: placed(), used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(result?.manual, true);
+    assert.equal(actor.system.resources.mythicPoints.value, 1);
+});
+test("Astra's 12-22 recheck 4: a conjure that makes nothing gives the point back; one creature made keeps it", async () => {
+    const foundry = await fakeFoundry();
+    const actor = payer(foundry, "rr4-conjure");
+    const plan = { builtin: "conjure", spend: { mythicPoints: 1 }, creatures: [{ name: "Wolf", count: 1 }] };
+    await withLive(foundry, "startConjure", async () => [], () => postCardFor({ plan, used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(actor.system.resources.mythicPoints.value, 2, "none made: back");
+    await withLive(foundry, "startConjure", async () => [{ actor: null, token: null }], () => postCardFor({ plan, used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(actor.system.resources.mythicPoints.value, 1, "made: spent");
+});
+test("Astra's 12-22 recheck 4: a spell slot paid for a zone called off is given back", async () => {
+    const foundry = await fakeFoundry();
+    const actor = foundry.makeActor({ id: "rr4-slot", name: "Caster" });
+    const entry = { name: "Arcane", system: { prepared: { value: "spontaneous" }, slots: { slot3: { value: 2, max: 3 } } }, async update(changes) { for (const [path, value] of Object.entries(changes)) { const keys = path.split("."); let at = this; for (const key of keys.slice(0, -1)) at = at[key]; at[keys.at(-1)] = value; } } };
+    const base = Object.getOwnPropertyDescriptor(actor, "itemTypes")?.get;
+    Object.defineProperty(actor, "itemTypes", { configurable: true, get() { return { ...(base ? base.call(this) : {}), spellcastingEntry: [entry] }; } });
+    await withLive(foundry, "startZone", async () => ({ regions: [], message: null }), () => postCardFor({ plan: placed({ spend: { spellSlot: { rank: 3 } } }), used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(entry.system.slots.slot3.value, 2, "slot back");
+    await withLive(foundry, "startZone", async () => ({ regions: [{ uuid: "Region.r" }] }), () => postCardFor({ plan: placed({ spend: { spellSlot: { rank: 3 } } }), used: plainUsed, actor, token: null }));
+    await settle();
+    assert.equal(entry.system.slots.slot3.value, 1, "placed: spent");
+});

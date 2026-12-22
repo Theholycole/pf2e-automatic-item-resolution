@@ -78,7 +78,7 @@ import { applyFeatUseCard, postFeatUseCard } from "./feat-uses.js";
 import { applyBondCard, postBondCard } from "./bonds.js";
 import { applyFoundCard, postFoundCard } from "./found.js";
 import { tokenDistance } from "./token-distance.js";
-import { checkSpend, payRegain, paySpend, refundSpend, reserveSpend } from "./spend.js";
+import { checkSpend, payRegain, paySpend, refundSlot, refundSpend, reserveSlot, reserveSpend } from "./spend.js";
 import { placeLight } from "./placed-light.js";
 import { readProficiencyRequirement, requirementWarning } from "../src/compiler/requirement.js";
 import { gateMet } from "../src/compiler/strike-gate.js";
@@ -306,6 +306,18 @@ async function triggeringMissFormula(actor) {
 // (A consumable's after PF2e's Use; a permanent item's activation from its button on the sheet, scripts/activations.js.)
 // (userId: who used it, when no message says — a sheet's Activate: scripts/activations.js.)
 // (2026-12-20, Astra's full Item review 8: what was taken to post it — Conflagration Club's charges — put back if posting the card fails.)
+/** Astra's 12-22 recheck 4: did a paid route come to nothing? A zone: nothing back (dismissed, cancelled), a refusal, or no Region placed and
+ * no hand-off to the GM (a cancelled placement's { regions: [], message: null }). A conjure: nothing back (no creature picked, a check not
+ * rolled) or no creature made; the GM's "place it by hand" message is a hand-off, paid. Spellstrike: nothing charged. */
+export function placedNothing(route, result) {
+    if (result == null) return true;
+    if (route === "spellstrike") return !result;
+    if (result.refused) return true;
+    if (route === "zone") return Array.isArray(result.regions) && !result.regions.length && !result.manual && !result.leftover;
+    if (route === "conjure") return Array.isArray(result) && !result.length;
+    return false;
+}
+
 export async function postCardFor(args) {
     const rollback = [];
     try { return await postCardNow(args, rollback); }
@@ -465,9 +477,11 @@ async function postCardNow({ message, plan, used, actor, token, origin = {}, use
     if (route === "cast") return postCastCard({ message, plan, used, actor, token });
     if (paysOnRoute) {
         const name = used.data.name;
-        // (A spell slot as before; a point reserved, read back and given back if the route refuses.)
-        const held = plan.spend.spellSlot ? (await paySpend(actor, plan.spend, name), null) : await reserveSpend(actor, plan.spend, name);
-        const refused = (result) => (route === "spellstrike" ? !result : Boolean(result?.refused));
+        // (A spell slot and a point each reserved, read back and given back if the route refuses.)
+        const slot = await reserveSlot(actor, plan.spend, name);
+        let held;
+        try { held = await reserveSpend(actor, plan.spend, name); } catch (error) { await refundSlot(actor, slot, name); throw error; }
+        const refused = (result) => placedNothing(route, result);
         let result;
         try {
             if (route === "zone") result = await startItemZone({ plan, used, actor, token, userId: userId ?? message?.author?.id ?? null });
@@ -477,10 +491,14 @@ async function postCardNow({ message, plan, used, actor, token, origin = {}, use
                 result = ammo ? await chargeSpellstrike(ammo, plan.spellstrike) : null;
             }
         } catch (error) {
+            await refundSlot(actor, slot, name);
             if (held) await refundSpend(actor, held, name);
             throw error;
         }
-        if (held && refused(result)) await refundSpend(actor, held, name);
+        if (refused(result)) {
+            await refundSlot(actor, slot, name);
+            if (held) await refundSpend(actor, held, name);
+        }
         return result;
     }
     if (route === "zone") return startItemZone({ plan, used, actor, token, userId: userId ?? message?.author?.id ?? null });

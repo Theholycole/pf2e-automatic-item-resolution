@@ -92,6 +92,49 @@ export async function paySpend(actor, spend, itemName) {
     return ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${left} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
 }
 
+// (Astra's 12-22 recheck 4: a spell slot taken before a zone or creature is placed, read back, and given back as the points are when nothing
+// comes of it.) → { entry, rank, at } or null when it costs no slot.
+export async function reserveSlot(actor, spend, itemName) {
+    if (!spend?.spellSlot) return null;
+    const found = actor ? slotOf(actor, spend.spellSlot) : null;
+    if (!found) throw new Error(`${itemName}: ${actor?.name ?? "its user"} has no ${slotWords(spend.spellSlot).replace(/^a /, "")} left.`);
+    const path = `system.slots.slot${found.rank}`;
+    const read = () => found.entry.system.slots[`slot${found.rank}`];
+    const slot = read();
+    const before = found.at === null ? Number(slot.value) : null;
+    if (found.at === null) await found.entry.update({ [`${path}.value`]: Math.max(0, before - 1) });
+    else {
+        const prepared = structuredClone(slot.prepared);
+        prepared[found.at] = { ...prepared[found.at], expended: true };
+        await found.entry.update({ [`${path}.prepared`]: prepared });
+    }
+    const landed = found.at === null ? Number(read().value) === before - 1 : Boolean(read().prepared?.[found.at]?.expended);
+    if (!landed) throw new Error(`${itemName}: ${actor.name}'s spell slot couldn't be spent, so it isn't applied.`);
+    await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends a rank ${found.rank} spell slot (${escape(found.entry.name)}).</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
+    return found;
+}
+export async function refundSlot(actor, found, itemName) {
+    if (!found) return true;
+    const path = `system.slots.slot${found.rank}`;
+    const read = () => found.entry.system.slots[`slot${found.rank}`];
+    const slot = read();
+    let back = false;
+    if (found.at === null) {
+        const now = Number(slot.value);
+        const give = Number.isFinite(Number(slot.max)) ? Math.min(now + 1, Number(slot.max)) : now + 1;
+        await Promise.resolve(found.entry.update({ [`${path}.value`]: give })).catch(() => null);
+        back = Number(read().value) === give;
+    } else {
+        const prepared = structuredClone(slot.prepared);
+        prepared[found.at] = { ...prepared[found.at], expended: false };
+        await Promise.resolve(found.entry.update({ [`${path}.prepared`]: prepared })).catch(() => null);
+        back = read().prepared?.[found.at]?.expended === false;
+    }
+    const gms = (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
+    await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${back ? `the rank ${found.rank} spell slot ${escape(actor?.name ?? "its user")} spent is given back — it didn't apply` : `it didn't apply, but ${escape(actor?.name ?? "its user")}'s rank ${found.rank} spell slot couldn't be given back: the GM restores it by hand`}.</p>`, speaker: ChatMessage.getSpeaker({ actor }), ...(back ? {} : { whisper: gms }) }).catch(() => null);
+    return back;
+}
+
 // (2026-12-20, Astra's full Item review 7: a point cost taken before the card applies and read back — refused if it didn't land —, given back
 // if the card then does nothing.) → { amount, key, word } or null when it costs no points.
 export async function reserveSpend(actor, spend, itemName) {
