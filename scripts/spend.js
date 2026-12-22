@@ -120,23 +120,39 @@ async function reserveSlotNow(actor, spend, itemName) {
     return held;
 }
 // (Astra's third 12-22 recheck: a slot reservation as the card's and the GMs' records keep it — plain data —, and found again from it.)
-export const slotReceipt = (found) => (found ? { entryId: found.entry?.id ?? null, entryName: found.entry?.name ?? null, rank: found.rank, at: found.at, spellId: found.spellId ?? null } : null);
-export async function refundSlotReceipt(actor, receipt, itemName) {
-    if (!receipt) return true;
-    const entries = actor?.itemTypes?.spellcastingEntry ?? [];
-    const byName = entries.filter((entry) => entry.name === receipt.entryName);
-    const entry = (receipt.entryId ? entries.find((each) => each.id === receipt.entryId) : null) ?? (byName.length === 1 ? byName[0] : null);
-    if (!entry) {
-        await ChatMessage.create({ whisper: gmIds(), content: `<p><strong>${escape(itemName)}</strong> (GM): it didn't apply, but the spellcasting entry its rank ${receipt.rank} spell slot came from can't be found: restore it by hand.</p>` }).catch(() => null);
-        return false;
-    }
-    return refundSlot(actor, { ...receipt, entry }, itemName);
+// (Astra's fourth 12-22 recheck: a slot given back only to the entry it came from — its id when the receipt has one, a unique name only for
+// a receipt without —, with that rank still there and paid the same way: a prepared spell's place, or a pool of slots (spontaneous or
+// flexible). Anything else left as it is, the GMs told; the caller goes on to give back the points.)
+const slotMode = (entry) => (entry?.system?.prepared?.value === "prepared" && !entry.system.prepared.flexible ? "prepared" : "pooled");
+export const slotReceipt = (found) => (found ? { entryId: found.entry?.id ?? null, entryName: found.entry?.name ?? null, rank: found.rank, at: found.at, spellId: found.spellId ?? null, mode: found.at === null ? "pooled" : "prepared" } : null);
+export function refundSlotReceipt(actor, receipt, itemName) {
+    if (!receipt) return Promise.resolve(true);
+    return serially(payerKey(actor), async () => {
+        const entries = actor?.itemTypes?.spellcastingEntry ?? [];
+        const byName = entries.filter((entry) => entry.name === receipt.entryName);
+        const entry = receipt.entryId ? entries.find((each) => each.id === receipt.entryId) ?? null : byName.length === 1 ? byName[0] : null;
+        return refundSlotNow(actor, { ...receipt, entry }, itemName);
+    });
+}
+// → why a slot can't go back to this entry, or null.
+function slotMismatch(found) {
+    if (!found.entry) return "the spellcasting entry it came from can't be found";
+    const slot = found.entry.system?.slots?.[`slot${found.rank}`];
+    if (!slot) return `that entry has no rank ${found.rank} slots now`;
+    const mode = found.mode ?? (found.at === null ? "pooled" : "prepared");
+    if (slotMode(found.entry) !== mode) return "that entry is now prepared another way";
+    return null;
 }
 export function refundSlot(actor, found, itemName) {
     if (!found) return Promise.resolve(true);
     return serially(payerKey(actor), () => refundSlotNow(actor, found, itemName));
 }
 async function refundSlotNow(actor, found, itemName) {
+    const wrong = slotMismatch(found);
+    if (wrong) {
+        await ChatMessage.create({ whisper: gmIds(), content: `<p><strong>${escape(itemName)}</strong> (GM): it didn't apply, but its rank ${Number(found.rank)} spell slot wasn't given back — ${escape(wrong)}: restore it by hand.</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
+        return false;
+    }
     const path = `system.slots.slot${found.rank}`;
     const read = () => found.entry.system.slots[`slot${found.rank}`];
     const slot = read();

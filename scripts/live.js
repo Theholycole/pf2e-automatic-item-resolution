@@ -736,13 +736,20 @@ function uncertainNote(message, now) {
     return [...(game.messages?.contents ?? game.messages?.values?.() ?? [])].find(current) ?? null;
 }
 const settleNote = (note) => (note ? Promise.resolve(note.update?.({ [`flags.${MODULE_ID}.settled`]: true })).catch(() => null) : null);
+// (Astra's fourth 12-22 recheck: the resources at issue named — a spell slot, points, or both.)
+function unknownWhat(state) {
+    const spend = state?.plan?.spend ?? {};
+    const slot = Boolean(spend.spellSlot);
+    const points = Object.keys(spend).some((key) => key !== "spellSlot");
+    return slot && points ? "spell slots and points" : slot ? "spell slots" : "points";
+}
 async function retryChoice(now, note = null, unknownPayment = false) {
     if (!game.user.isGM) return null;
     const DialogV2 = globalThis.foundry?.applications?.api?.DialogV2;
     const landed = note?.flags?.[MODULE_ID]?.landed ?? null;
     const words = landed ? landedWords(landed) : null;
     // (Batch 16: a point cost whose payment there's no record of — the GM says whether it was paid; nothing charged on a guess.)
-    const content = `<p>Applying this card failed partway before.${words ? ` Written to while it applied: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}${unknownPayment ? " Whether its cost was already spent isn't recorded: check the user's points, then say which." : ""}</p>`;
+    const content = `<p>Applying this card failed partway before.${words ? ` Written to while it applied: ${escapeHTML(words)}.` : " Some of it may already have been applied — check the creatures."}${unknownPayment ? " Whether its cost was already spent isn't recorded: check the user's ${unknownWhat(now)}, then say which." : ""}</p>`;
     const again = unknownPayment ? [{ action: "again-paid", label: "Apply again (already paid)" }, { action: "again-charge", label: "Apply again (charge it now)" }] : [{ action: "again", label: "Apply again" }];
     if (DialogV2?.wait) return DialogV2.wait({ window: { title: now.item?.name ?? "Item" }, content, buttons: [{ action: "mark", label: "Mark applied", default: true }, ...again, ...(now.uncertain || note || unknownPayment ? [{ action: "none", label: "Nothing landed" }] : []), { action: "cancel", label: "Cancel" }], rejectClose: false }).catch(() => null);
     if (unknownPayment) return null;
@@ -790,7 +797,7 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
             if (!held && unknownPayment) ui.notifications?.warn?.(`${now.item?.name ?? "Item"}: reopened. No record says whether its cost was spent — give it back by hand if it was.`);
             if (held) await queueOn(payerJobs, held.payer, async () => {
                 const payer = await fromUuid(held.payer).catch(() => null);
-                if (held.slot) await refundSlotReceipt(payer, held.slot, now.item?.name ?? "The item");
+                if (held.slot) await refundSlotReceipt(payer, held.slot, now.item?.name ?? "The item").catch((error) => console.error(`${MODULE_ID} | slot refund`, error));
                 if (held.points) await refundSpend(payer, held.points, now.item?.name ?? "The item", held.payerName ?? null);
             });
             return null;

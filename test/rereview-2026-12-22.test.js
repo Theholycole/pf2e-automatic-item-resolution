@@ -113,3 +113,24 @@ test("Astra's 12-22 third recheck: an ordinary card's slot payment alongside a z
     await settle();
     assert.equal(slot.value, 0);
 });
+
+test("Astra's fourth 12-22 recheck: a slot receipt goes back only to its own entry, its rank there, paid the same way; else the GM is told", async () => {
+    const foundry = await fakeFoundry();
+    const actor = payer(foundry, "rr7-entry");
+    const { refundSlotReceipt } = await import("../scripts/spend.js");
+    const make = (id, slot, prepared = "spontaneous", extra = {}) => ({ id, name: "Arcane", system: { prepared: { value: prepared, ...extra }, slots: { slot3: slot } }, async update(data) { slot.value = Object.values(data)[0]; } });
+    let entries = [];
+    Object.defineProperty(actor, "itemTypes", { configurable: true, get: () => ({ spellcastingEntry: entries }) });
+    const receipt = { entryId: "original", entryName: "Arcane", rank: 3, at: null, spellId: null, mode: "pooled" };
+    const cases = {};
+    const run = async (name, list, given = receipt) => { entries = list; cases[name] = await refundSlotReceipt(actor, given, "Test"); };
+    const same = { value: 1, max: 3 }, other = { value: 0, max: 3 }, flexible = { value: 1, max: 3 }, fixed = { value: 1, max: 3 }, noId = { value: 1, max: 3 };
+    await run("same", [make("original", same)]);
+    await run("replaced", [make("other", other)]);
+    await run("flexible", [make("original", flexible, "prepared", { flexible: true })]);
+    await run("prepared", [make("original", fixed, "prepared")]);
+    await run("noRank", [{ id: "original", name: "Arcane", system: { prepared: { value: "spontaneous" }, slots: {} }, async update() {} }]);
+    await run("noId", [make("x", noId)], { ...receipt, entryId: null });
+    assert.deepEqual(cases, { same: true, replaced: false, flexible: true, prepared: false, noRank: false, noId: true });
+    assert.deepEqual([same.value, other.value, flexible.value, fixed.value, noId.value], [2, 0, 2, 1, 2]);
+});
