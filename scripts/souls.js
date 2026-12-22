@@ -5,6 +5,7 @@
 
 import { SOULS, createSoulsCard, soulAmount, soulCounts, soulRules, soulsCardHTML, withSoul, withoutSoul } from "../src/live/souls.js";
 import { CORE_ID, FLAG, MODULE_ID, SOCKET, entryOf, isActiveGM, mayApply, startInitiative, stateOf } from "./foundry.js";
+import { oncePerItem } from "./serial.js";
 
 const SLUG = "reapers-grasp";
 const MAX = 10;
@@ -17,7 +18,9 @@ export async function postSoulsCard({ message, plan, used, actor, token }) {
     return ChatMessage.create({ content: soulsCardHTML(state, { canApply: true }), speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: state } } });
 }
 
-export async function applySouls(message, { pick = 0 } = {}) {
+export const applySouls = (message, choices = {}) => oncePerItem(message, stateOf(message), () => releaseSoul(message, choices));
+
+async function releaseSoul(message, { pick = 0 } = {}) {
     const state = stateOf(message);
     if (!state || state.kind !== "souls" || state.status !== "open") return null;
     const weapon = state.item.uuid ? await fromUuid(state.item.uuid).catch(() => null) : null;

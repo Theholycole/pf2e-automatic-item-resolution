@@ -7,6 +7,7 @@ import { distanceFeet } from "../../pf2e-resolution-core/src/model/grid.js";
 import { PORTAL, createPortalCard, portalCardHTML, portalRegion } from "../src/live/portals.js";
 import { FLAG, MODULE_ID, SOCKET, entryOf, isActiveGM, mayApply, stateOf } from "./foundry.js";
 import { pickTeleportSpace } from "./teleport.js";
+import { oncePerItem } from "./serial.js";
 
 const regionsOf = (scene) => scene?.regions?.contents ?? [...(scene?.regions ?? [])];
 const portalsOf = (itemUuid) => [...(game.scenes?.contents ?? [])].flatMap((scene) => regionsOf(scene).filter((region) => region.flags?.[MODULE_ID]?.[PORTAL]?.itemUuid === itemUuid));
@@ -19,7 +20,9 @@ export async function postPortalCard({ message, plan, used, actor, token }) {
     return ChatMessage.create({ content: portalCardHTML(state, { canApply: true }), speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: state } } });
 }
 
-export async function applyPortal(message, { square = null } = {}) {
+export const applyPortal = (message, choices = {}) => oncePerItem(message, stateOf(message), () => openPortal(message, choices));
+
+async function openPortal(message, { square = null } = {}) {
     const state = stateOf(message);
     if (!state || state.kind !== "portal" || state.status !== "open") return null;
     const token = state.user.tokenUuid ? await fromUuid(state.user.tokenUuid).catch(() => null) : null;
