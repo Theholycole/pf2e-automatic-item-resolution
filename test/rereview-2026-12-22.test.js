@@ -101,3 +101,15 @@ for (const mode of ["concurrent", "late", "swap", "cancel"]) test(`Astra's secon
     if (mode === "swap") assert.deepEqual([calls, slot.prepared], [1, [{ id: "b", expended: true }]], "the other spell not readied");
     if (mode === "cancel") assert.deepEqual([calls, slot.value], [1, 2]);
 });
+
+test("Astra's 12-22 third recheck: an ordinary card's slot payment alongside a zone's, on two slots with slow writes — each takes its own", async () => {
+    const foundry = await fakeFoundry();
+    const actor = payer(foundry, "rr6-mixed");
+    const slot = { value: 2, max: 3 };
+    const entry = { name: "test", system: { prepared: { value: "spontaneous" }, slots: { slot3: slot } }, async update(data) { await new Promise((resolve) => setTimeout(resolve, 10)); for (const [key, value] of Object.entries(data)) slot[key.split(".").pop()] = value; } };
+    Object.defineProperty(actor, "itemTypes", { configurable: true, get: () => ({ spellcastingEntry: [entry] }) });
+    const { paySpend } = await import("../scripts/spend.js");
+    await withLive(foundry, "startZone", async () => ({ regions: [{}] }), () => Promise.all([paySpend(actor, { spellSlot: { rank: 3 } }, "Card"), postCardFor({ plan: placed({ spend: { spellSlot: { rank: 3 } } }), used: { data: { ...plainUsed.data, uuid: "Item.charm-mixed" } }, actor, token: null })]));
+    await settle();
+    assert.equal(slot.value, 0);
+});

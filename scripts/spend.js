@@ -69,28 +69,17 @@ export function checkSpend(actor, spend, itemName) {
 }
 
 // Once it has: the point spent, said in the chat.
+// (Astra's 12-22 recheck: a slot through the same payer queue as every reservation — reserveSlot, read back —, and the points too.)
 export async function paySpend(actor, spend, itemName) {
-    // (A spell slot: the prepared spell expended, or one fewer slot left.)
-    if (spend?.spellSlot && actor) {
-        const found = slotOf(actor, spend.spellSlot);
-        if (found) {
-            const path = `system.slots.slot${found.rank}`;
-            const slot = found.entry.system.slots[`slot${found.rank}`];
-            if (found.at === null) await found.entry.update({ [`${path}.value`]: Math.max(0, Number(slot.value) - 1) });
-            else {
-                const prepared = structuredClone(slot.prepared);
-                prepared[found.at] = { ...prepared[found.at], expended: true };
-                await found.entry.update({ [`${path}.prepared`]: prepared });
-            }
-            await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends a rank ${found.rank} spell slot (${escape(found.entry.name)}).</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
-        }
-    }
+    if (spend?.spellSlot && actor) await reserveSlot(actor, spend, itemName);
     const amount = amountOf(spend);
     if (!amount || !actor) return null;
-    const { key, word } = costResource();
-    const left = Math.max(0, pointsOf(actor, key) - amount);
-    await actor.update({ [`system.resources.${key}.value`]: left });
-    return ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${left} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
+    return serially(payerKey(actor), async () => {
+        const { key, word } = costResource();
+        const left = Math.max(0, pointsOf(actor, key) - amount);
+        await actor.update({ [`system.resources.${key}.value`]: left });
+        return ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${left} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) });
+    });
 }
 
 // (Astra's 12-22 recheck 4: a spell slot taken before a zone or creature is placed, read back, and given back as the points are when nothing

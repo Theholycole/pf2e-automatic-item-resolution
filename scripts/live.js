@@ -78,7 +78,7 @@ import { applyFeatUseCard, postFeatUseCard } from "./feat-uses.js";
 import { applyBondCard, postBondCard } from "./bonds.js";
 import { applyFoundCard, postFoundCard } from "./found.js";
 import { tokenDistance } from "./token-distance.js";
-import { checkSpend, payRegain, paySpend, refundSlot, refundSpend, reserveSlot, reserveSpend } from "./spend.js";
+import { checkSpend, payRegain, refundSlot, refundSpend, reserveSlot, reserveSpend } from "./spend.js";
 import { placeLight } from "./placed-light.js";
 import { readProficiencyRequirement, requirementWarning } from "../src/compiler/requirement.js";
 import { gateMet } from "../src/compiler/strike-gate.js";
@@ -828,14 +828,18 @@ const applyPaid = async (message, state, choices, context = null) => {
     // only if nothing landed — batch 12: a card left open with writes keeps the point spent.)
     return queueOn(payerJobs, payer?.uuid ?? "none", async () => {
     if (spend) checkSpend(payer, spend, name);
-    const points = spend && !spend.spellSlot ? await reserveSpend(payer, spend, name) : null;
+    // (Astra's 12-22 recheck: a spell slot reserved here too, before it applies — the one reservation, in the payer's queue, that the zone and
+    // conjure cards use —, given back with the points only if nothing landed.)
+    const slot = spend?.spellSlot ? await reserveSlot(payer, spend, name) : null;
+    let points;
+    try { points = spend ? await reserveSpend(payer, spend, name) : null; } catch (error) { await refundSlot(payer, slot, name); throw error; }
     // (Batch 14: what was reserved, held on the attempt from the moment it's taken — whatever way the card's work then ends.)
     if (points && context) context.held = { payer: payer.uuid, payerName: payer.name, points };
     const before = JSON.stringify(stateOf(message));
     const landedBefore = context?.landed?.length ?? 0;
     const landedNow = () => (context?.landed?.length ?? 0) > landedBefore;
     // (Nothing landed: the reserved point back, the attempt holding none — one path for a throw and a quiet return.)
-    const giveBack = async () => { if (!points) return; await refundSpend(payer, points, name); if (context) context.held = null; };
+    const giveBack = async () => { await refundSlot(payer, slot, name); if (!points) return; await refundSpend(payer, points, name); if (context) context.held = null; };
     let done;
     try { done = await watched(context, () => APPLY[state.kind](message, choices)); }
     catch (error) {
@@ -844,7 +848,6 @@ const applyPaid = async (message, state, choices, context = null) => {
     }
     const now = game.messages.get(message.id) ?? message;
     if (JSON.stringify(stateOf(now)) === before && !landedNow()) { await giveBack(); return done; }
-    if (spend && !points) await paySpend(payer, spend, name);
     if (regain) await payRegain(payer, regain, name);
     await now.update({ ...(spend ? { [`flags.${MODULE_ID}.${FLAG}.spent`]: true } : {}), ...(regain ? { [`flags.${MODULE_ID}.${FLAG}.regained`]: true } : {}) });
     return done;
