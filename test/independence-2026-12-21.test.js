@@ -57,72 +57,70 @@ test("outside a browser the vendored readers are used; versions compare by numbe
     assert.equal(readers.newerOrSame("1.0.0", "0.10.0"), true);
 });
 
-test("in a browser page: the active, compatible ability module's own files; an old or absent one, the vendored copy", async () => {
-    const source = fs.readFileSync(path.join(ROOT, "src/ability-readers.js"), "utf8");
-    // (Evaluated afresh each time, as a page load is: a data: URL can't import relatives, so its imports are made absolute.)
-    const absolute = source.replace("new URL(`../../${ABILITY_MODULE}/`, import.meta.url)", "new URL(globalThis.__abilityBase)")
-        .replace("import(`./vendor/ability/${path}`)", "import(new URL(`vendor/ability/${path}`, globalThis.__itemSrc).href)");
-    const saved = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
-    globalThis.__itemSrc = `file://${path.join(ROOT, "src")}/`;
-    globalThis.__abilityBase = `file://${ABILITY}/`;
-    const load = async ({ script, version }) => {
-        globalThis.window = {};
-        globalThis.document = { querySelector: (selector) => (script && selector.includes(ABILITY_ID) ? {} : null) };
-        globalThis.fetch = async () => ({ json: async () => ({ id: ABILITY_ID, version }) });
-        return import(`data:text/javascript,${encodeURIComponent(absolute)}%2F%2F${Math.random()}`);
+test("readers: the vendored copy at load; at setup the active, compatible ability module's own files, else the vendored copy stays", async () => {
+    // (A fresh instance of the readers each time, as each page load is.)
+    const fresh = () => import(`../src/ability-readers.js?case=${Math.random()}`);
+    const vendoredIndex = await import("../src/vendor/ability/src/compiler/index.js");
+    {
+        const readers = await fresh();
+        assert.equal(readers.READERS, "vendored");
+        assert.equal(readers.compileAbility, vendoredIndex.compileAbility, "in place before any hook runs");
+        assert.equal(await readers.useAbilityReaders({ active: false, version: "0.10.0", base: `file://${ABILITY}/` }), "vendored");
+        assert.equal(await readers.useAbilityReaders({ active: true, version: "0.9.8", base: `file://${ABILITY}/` }), "vendored");
+        assert.equal(readers.compileAbility, vendoredIndex.compileAbility);
+    }
+    if (fs.existsSync(path.join(ABILITY, "src/compiler/index.js"))) {
+        const readers = await fresh();
+        assert.equal(await readers.useAbilityReaders({ active: true, version: "0.10.1", base: `file://${ABILITY}/` }), "ability");
+        const theirs = await import(`file://${ABILITY}/src/compiler/index.js`);
+        assert.equal(readers.compileAbility, theirs.compileAbility, "the very module the ability module loads");
+        assert.equal(readers.READERS, "ability");
+    }
+    // (A newer ability module missing one reader, one with a reader of the wrong kind, or one that throws on load: the whole vendored
+    // set stays. Each in its own folder of plain stand-alone modules, so no URL is loaded twice.)
+    const fine = {
+        "src/compiler/index.js": "export const compileAbility = () => null, compileBasicActions = () => ({}), BASIC_ACTIONS = [];",
+        "src/compiler/inline.js": "export const inlineTags = () => [], readableText = () => '', readConditions = () => [], readDuration = () => null, STAGE_CONDITIONS = [];",
+        "src/compiler/checks.js": "export const readPenalties = () => [];",
+        "src/compiler/afflictions.js": "export const readAffliction = () => null;",
+        "src/compiler/gm-fallback.js": "export const CORE_PACKS = new Set();",
+        "src/live/auras.js": "export const immunityEffect = () => ({}), isImmune = () => false;",
+        "src/live/reflect.js": "export const reflectable = () => false;",
+        "src/live/conjure.js": "export const pickable = () => true;"
     };
+    const cases = [
+        [{}, "ability"],
+        [{ "src/live/reflect.js": "export const somethingElse = 1;" }, "vendored"],
+        [{ "src/compiler/gm-fallback.js": "export const CORE_PACKS = ['pf2e.pathfinder-bestiary'];" }, "vendored"],
+        [{ "src/compiler/inline.js": fine["src/compiler/inline.js"].replace("STAGE_CONDITIONS = []", "STAGE_CONDITIONS = {}") }, "vendored"],
+        [{ "src/live/conjure.js": "throw new Error('broken');" }, "vendored"]
+    ];
+    const warn = console.warn;
+    console.warn = () => {};
     try {
-        assert.equal((await load({ script: false, version: "0.10.0" })).READERS, "vendored");
-        assert.equal((await load({ script: true, version: "0.9.8" })).READERS, "vendored");
-        if (fs.existsSync(path.join(ABILITY, "src/compiler/index.js"))) {
-            const used = await load({ script: true, version: "0.10.0" });
-            assert.equal(used.READERS, "ability");
-            const theirs = await import(`file://${ABILITY}/src/compiler/index.js`);
-            assert.equal(used.compileAbility, theirs.compileAbility, "the very module the ability module loads");
-        }
-        // (A newer ability module missing one reader, one with a reader of the wrong kind, or one that throws on load: the whole vendored
-        // set. Each in its own folder of plain stand-alone modules, so no URL is loaded twice.)
-        const fine = {
-            "src/compiler/index.js": "export const compileAbility = () => null, compileBasicActions = () => ({}), BASIC_ACTIONS = [];",
-            "src/compiler/inline.js": "export const inlineTags = () => [], readableText = () => '', readConditions = () => [], readDuration = () => null, STAGE_CONDITIONS = [];",
-            "src/compiler/checks.js": "export const readPenalties = () => [];",
-            "src/compiler/afflictions.js": "export const readAffliction = () => null;",
-            "src/compiler/gm-fallback.js": "export const CORE_PACKS = new Set();",
-            "src/live/auras.js": "export const immunityEffect = () => ({}), isImmune = () => false;",
-            "src/live/reflect.js": "export const reflectable = () => false;",
-            "src/live/conjure.js": "export const pickable = () => true;"
-        };
-        const stubs = (changes) => {
-            const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "aar-stub-"));
-            for (const [file, text] of Object.entries({ ...fine, ...changes })) {
-                fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-                fs.writeFileSync(path.join(dir, file), text);
-            }
-            return dir;
-        };
-        const cases = [
-            [{}, "ability"],
-            [{ "src/live/reflect.js": "export const somethingElse = 1;" }, "vendored"],
-            [{ "src/compiler/gm-fallback.js": "export const CORE_PACKS = ['pf2e.pathfinder-bestiary'];" }, "vendored"],
-            [{ "src/compiler/inline.js": fine["src/compiler/inline.js"].replace("STAGE_CONDITIONS = []", "STAGE_CONDITIONS = {}") }, "vendored"],
-            [{ "src/live/conjure.js": "throw new Error('broken');" }, "vendored"]
-        ];
         for (const [changes, expected] of cases) {
-            const dir = stubs(changes);
+            const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "aar-stub-"));
             try {
-                globalThis.__abilityBase = `file://${dir}/`;
-                const loaded = await load({ script: true, version: "0.11.0" });
-                assert.equal(loaded.READERS, expected, JSON.stringify(Object.keys(changes)));
-                if (expected === "vendored") assert.ok(loaded.BASIC_ACTIONS.includes("trip"), "the real vendored set, not the stubs");
+                for (const [file, text] of Object.entries({ ...fine, ...changes })) {
+                    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+                    fs.writeFileSync(path.join(dir, file), text);
+                }
+                const readers = await fresh();
+                assert.equal(await readers.useAbilityReaders({ active: true, version: "0.11.0", base: `file://${dir}/` }), expected, JSON.stringify(Object.keys(changes)));
+                if (expected === "vendored") assert.ok(readers.BASIC_ACTIONS.includes("trip"), "the real vendored set, not the stubs");
             } finally {
                 fs.rmSync(dir, { recursive: true, force: true });
             }
         }
     } finally {
-        Object.assign(globalThis, saved);
-        delete globalThis.__itemSrc;
-        delete globalThis.__abilityBase;
+        console.warn = warn;
     }
+});
+
+test("no runtime file waits at load (a top-level await would let Foundry's init run before this module's hooks are registered)", () => {
+    const files = [...walk(path.join(ROOT, "scripts")), ...walk(path.join(ROOT, "src"))].filter((file) => file.endsWith(".js") && !file.includes(`${path.sep}vendor${path.sep}`));
+    const waiting = files.filter((file) => /^(?:export[ \t]+)?(?:(?:const|let|var)[ \t][^\n=]*=[ \t]*)?\(?await\b/m.test(fs.readFileSync(file, "utf8").replace(/^\s*\/\/.*$/gm, "")));
+    assert.deepEqual(waiting.map((file) => path.relative(ROOT, file)), []);
 });
 
 test("without the ability module: a trail goes to the GM to do by hand, not dropped", async () => {

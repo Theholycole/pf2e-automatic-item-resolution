@@ -3,7 +3,7 @@
 // plan for a consumable from registry.planFor(item), and plays the items'
 // confirmation cards after PF2e's own Use (scripts/live.js, docs/design.md).
 
-import { BASIC_ACTIONS, compileBasicActions } from "../src/ability-readers.js";
+import { BASIC_ACTIONS, compileBasicActions, useAbilityReaders } from "../src/ability-readers.js";
 import { compileItem, handlesItem, spellEffectIndex, spellIndex } from "../src/compiler/index.js";
 import { compileActivations } from "../src/compiler/permanent.js";
 import { equipmentEffectIndex } from "../src/compiler/degree-effects.js";
@@ -157,7 +157,19 @@ Hooks.once("pf2eResolutionCoreReady", (core) => {
     core.registry.registerCompiler({ module: MODULE_ID, name: "items", handles, compile });
 });
 
+// (Re-review 12-22: the active ability module's own readers swapped in once game.modules says it's there and new enough — not at load,
+// where a wait would hold this module's hooks past "init". Until then, and without it, the vendored copy: src/ability-readers.js.)
+let readersReady = Promise.resolve("vendored");
+Hooks.once("setup", () => {
+    const ability = game.modules.get(ABILITY_ID);
+    readersReady = useAbilityReaders({ active: ability?.active, version: ability?.version }).catch((error) => {
+        console.warn(`${MODULE_ID} | The ability module's readers couldn't be used: this module's own copy is.`, error);
+        return "vendored";
+    });
+});
+
 Hooks.once("ready", async () => {
+    await readersReady;
     if (!abilityApi()?.basicActions) {
         try {
             const pack = game.packs.get("pf2e.actionspf2e") ?? game.packs.get("pf2e.actions");

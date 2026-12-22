@@ -35,13 +35,13 @@ function world(mode, { quantity = 1 } = {}) {
     const scene = { id: "s", name: "Battle", grid: { size: 100, distance: 5 }, createEmbeddedDocuments: async (_kind, [data]) => { Object.defineProperty(counts, "made", { value: data, configurable: true }); return [region()]; } };
     const token = { parent: scene, id: "t", uuid: "Token.t", x: 200, y: 200, width: 1, height: 1 };
     const actor = { uuid: "Actor.A", name: "Alchemist", getActiveTokens: () => [token] };
-    const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto" && mode !== "bothVeto") counts.stock = 0; if (mode === "late") throw new Error("after the delete"); } };
+    const vial = { actor, uuid: "Item.V", system: { get quantity() { return counts.stock; } }, update: async (data) => { if (mode !== "veto" && mode !== "bothVeto" && mode !== "missingVeto") counts.stock = data["system.quantity"]; }, delete: async () => { if (mode !== "veto" && mode !== "bothVeto" && mode !== "missingVeto") counts.stock = 0; if (mode === "late") throw new Error("after the delete"); } };
     Object.assign(globalThis, {
         CONST: { GRID_SNAPPING_MODES: { VERTEX: 1, CENTER: 2 } },
         canvas: { grid: { getSnappedPoint: (point) => point }, scene: mode === "offscene" ? { id: "other" } : scene, regions: { placeRegion: async (_data, options) => { counts.picks++; options.onMove?.({ shape: { move() {} }, position: { x: 247, y: 251 }, snap: true }); return mode === "cancel" && counts.picks === 1 ? null : options.create === false ? structuredClone(_data) : region(); } } },
         ChatMessage: { getSpeaker() {}, create: async (data) => { if (mode === "chat") throw new Error("no chat"); return data; } },
         ui: { notifications: { info() {}, warn() {}, error: (text) => errors.push(text) } },
-        game: { users: { filter: () => [] }, modules: { get: () => (mode === "missing" ? null : { api: { live: { startZone } } }) } },
+        game: { users: { filter: () => [] }, modules: { get: () => (mode === "missing" || mode === "missingVeto" ? null : { api: { live: { startZone } } }) } },
         fromUuid: async (uuid) => (live.has(uuid) ? {} : uuid === "Token.t" ? token : uuid === actor.uuid ? actor : uuid === vial.uuid && counts.stock ? vial : null)
     });
     const zone = (type) => ({ name: type, plan: { builtin: "zone", spendOnPlace: true, zone: { centre: "placed", area: { type, value: 5 }, damage: [{ when: "start", formulas: ["8[fire]"] }], lasts: { value: 1, unit: "minutes" } } } });
@@ -110,12 +110,28 @@ test("the GM on another scene: nothing made or used up, told which scene", async
     assert.equal(message.getFlag().status, "open");
 });
 
-test("no ability module: by hand, said so, nothing used up", async () => {
+test("no ability module: by hand, said so, and one used up (re-review 12-22: never a free throw)", async () => {
     const { counts, card, use } = world("missing");
     const message = card();
     await use(message, 1);
-    assert.deepEqual(counts, { stock: 1, regions: 0, picks: 0 });
+    assert.deepEqual(counts, { stock: 0, regions: 0, picks: 0 });
     assert.match(message.getFlag().results.at(-1), /by hand/);
+});
+
+test("no ability module, none left: refused, nothing marked", async () => {
+    const { counts, card, use } = world("missing", { quantity: 0 });
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 0, regions: 0, picks: 0 });
+    assert.doesNotMatch(message.getFlag().results.at(-1) ?? "", /by hand/);
+});
+
+test("no ability module, use-up refused: not thrown, nothing marked", async () => {
+    const { counts, card, use } = world("missingVeto");
+    const message = card();
+    await use(message, 1);
+    assert.deepEqual(counts, { stock: 1, regions: 0, picks: 0 });
+    assert.doesNotMatch(message.getFlag().results.at(-1) ?? "", /by hand/);
 });
 
 // (2026-12-20, Astra's batch-4 review, from its zone.mjs: faults after the area is placed.)

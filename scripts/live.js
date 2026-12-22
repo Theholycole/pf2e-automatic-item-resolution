@@ -367,10 +367,10 @@ async function postCardNow({ message, plan, used, actor, token, origin = {}, use
     // (Its cost, a Mythic Point, the main card's alone: src/compiler/spend.js. And its temporary immunity, scripts/immunity.js — 2026-10-27.)
     if (route !== "counteract" && plan?.item?.counteract) await postCounteractCard({ message, plan: { ...plan, spend: undefined, item: { ...plan.item, immunity: undefined } }, used, actor, token }).catch((error) => console.error(`${MODULE_ID} | counteract card`, error));
     // (A cost with no card to apply it on — a zone, a conjured creature, a spell cast into ammunition: spent now, or refused.)
-    if (plan?.spend && ["zone", "conjure", "spellstrike"].includes(route)) {
-        checkSpend(actor, plan.spend, used.data.name);
-        await paySpend(actor, plan.spend, used.data.name);
-    }
+    // (Re-review 12-22: checked here, paid just before its route below — after every Requirement here has had its say —, and a point given
+    // back when that route refuses: a thrown item with none left, a cast with no ammunition.)
+    const paysOnRoute = Boolean(plan?.spend && ["zone", "conjure", "spellstrike"].includes(route));
+    if (paysOnRoute) checkSpend(actor, plan.spend, used.data.name);
     // (Only after a hit with the weapon — Alghollthu Whip's "Your last action was a successful Strike, Grapple, or Trip with the alghollthu whip",
     // Rending Gauntlets' two unarmed hits on one creature: its user's latest rolls in the chat. Not met: refused, no card, no use counted; met:
     // its card at the creature struck when its presser targets none. src/compiler/strike-gate.js.)
@@ -463,6 +463,26 @@ async function postCardNow({ message, plan, used, actor, token, origin = {}, use
     if (route === "coat") return postPoisonCard({ message, plan, used, actor, token });
     if (route === "expose" || route === "save" || route === "later") return postExposureCard({ message, plan, used, actor, token, later: route === "later" });
     if (route === "cast") return postCastCard({ message, plan, used, actor, token });
+    if (paysOnRoute) {
+        const name = used.data.name;
+        // (A spell slot as before; a point reserved, read back and given back if the route refuses.)
+        const held = plan.spend.spellSlot ? (await paySpend(actor, plan.spend, name), null) : await reserveSpend(actor, plan.spend, name);
+        const refused = (result) => (route === "spellstrike" ? !result : Boolean(result?.refused));
+        let result;
+        try {
+            if (route === "zone") result = await startItemZone({ plan, used, actor, token, userId: userId ?? message?.author?.id ?? null });
+            else if (route === "conjure") result = await startItemConjure({ plan, used, actor, token, userId: userId ?? message?.author?.id ?? null });
+            else {
+                const ammo = used.data.uuid ? await fromUuid(used.data.uuid).catch(() => null) : null;
+                result = ammo ? await chargeSpellstrike(ammo, plan.spellstrike) : null;
+            }
+        } catch (error) {
+            if (held) await refundSpend(actor, held, name);
+            throw error;
+        }
+        if (held && refused(result)) await refundSpend(actor, held, name);
+        return result;
+    }
     if (route === "zone") return startItemZone({ plan, used, actor, token, userId: userId ?? message?.author?.id ?? null });
     // (Its user's pick, when it has one, on that user's client: scripts/creature-pick.js, 2026-10-27.)
     if (route === "conjure") return startItemConjure({ plan, used, actor, token, userId: userId ?? message?.author?.id ?? null });

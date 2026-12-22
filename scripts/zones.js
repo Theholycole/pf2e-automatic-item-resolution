@@ -107,12 +107,24 @@ async function startItemZoneNow({ plan: given, used, actor, token, userId = null
         }
         return started;
     }
+    // (Re-review 12-22: a thrown item that's gone once thrown, Volatile Vial's, is used up here too when its area is marked by hand — never a
+    // free throw without the ability module. One must be left; a write that landed and then threw counts, as above.)
+    let usedUp = "";
+    if (plan.spendOnPlace && used.data.uuid) {
+        const name = used.data.name.replace(/ \(.*\)$/, "");
+        const before = await stockOf(used.data.uuid);
+        if (!before) return { regions: [], refused: `no ${name} left to throw` };
+        let spent = await spendOne(used.data.uuid).catch((error) => (console.error(`${MODULE_ID} | used up`, error), false));
+        if (!spent) spent = (await stockOf(used.data.uuid)) === before - 1;
+        if (!spent) return { regions: [], refused: `${name} couldn't be used up, so it wasn't thrown` };
+        usedUp = ` One ${escape(name)} was used up.`;
+    }
     const what = plan.zone?.once ? "Set the snare in a square within reach; the first creature to enter it attempts its save." : "Mark its area on the scene.";
     // (Told, not made: the caller says so — 2026-12-20.)
     const told = await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
         whisper: (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id),
-        content: `<p><strong>${escape(used.data.name)}</strong>: ${what} (the ability module's zones aren't there to place it).</p>`
+        content: `<p><strong>${escape(used.data.name)}</strong>: ${what} (the ability module's zones aren't there to place it).${usedUp}</p>`
     });
     return { regions: [], manual: true, message: told };
 }
