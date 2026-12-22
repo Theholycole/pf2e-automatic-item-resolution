@@ -119,6 +119,19 @@ async function reserveSlotNow(actor, spend, itemName) {
     await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends a rank ${found.rank} spell slot (${escape(found.entry.name)}).</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
     return held;
 }
+// (Astra's third 12-22 recheck: a slot reservation as the card's and the GMs' records keep it — plain data —, and found again from it.)
+export const slotReceipt = (found) => (found ? { entryId: found.entry?.id ?? null, entryName: found.entry?.name ?? null, rank: found.rank, at: found.at, spellId: found.spellId ?? null } : null);
+export async function refundSlotReceipt(actor, receipt, itemName) {
+    if (!receipt) return true;
+    const entries = actor?.itemTypes?.spellcastingEntry ?? [];
+    const byName = entries.filter((entry) => entry.name === receipt.entryName);
+    const entry = (receipt.entryId ? entries.find((each) => each.id === receipt.entryId) : null) ?? (byName.length === 1 ? byName[0] : null);
+    if (!entry) {
+        await ChatMessage.create({ whisper: gmIds(), content: `<p><strong>${escape(itemName)}</strong> (GM): it didn't apply, but the spellcasting entry its rank ${receipt.rank} spell slot came from can't be found: restore it by hand.</p>` }).catch(() => null);
+        return false;
+    }
+    return refundSlot(actor, { ...receipt, entry }, itemName);
+}
 export function refundSlot(actor, found, itemName) {
     if (!found) return Promise.resolve(true);
     return serially(payerKey(actor), () => refundSlotNow(actor, found, itemName));

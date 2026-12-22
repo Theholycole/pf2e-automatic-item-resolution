@@ -304,3 +304,72 @@ test("Chromatic Robe: payment unknown — Apply again needs the GM to say paid o
         assert.equal(owner.created.length, effects, choice);
     }
 });
+
+test("Astra's third 12-22 recheck (normal writes): a spell slot held by a partial attempt — Apply again pays with it; Nothing landed gives it back", async () => {
+    const { activate } = await import("../scripts/activations.js");
+    const { applyMessage } = await import("../scripts/live.js");
+    for (const [start, choice, points, effects] of [[2, "again", 1, 1], [1, "again", 0, 1], [2, "none", 2, 0]]) {
+        const tag = `normal${start}${choice}`;
+        const owner = foundry.makeActor({ id: `robeslot${tag}`, name: "Owner", owners: ["player"] });
+        foundry.place(owner, 0, 0);
+        const item = foundry.giveItem(owner, source("Chromatic Robe"));
+        owner.system.resources.mythicPoints = { value: start, max: 3 };
+        const before = foundry.messages.length;
+        await activate(item.uuid, 0, "player");
+        await activate(item.uuid, 0, "player");
+        const card = foundry.messages.slice(before).find((message) => message.flags[MODULE_ID]?.card);
+        card.flags[MODULE_ID].card.plan.spend = { spellSlot: { rank: 3 } };
+        const slot = { value: start, max: 3 };
+        const entry = { id: "entry", name: "Test", system: { prepared: { value: "spontaneous" }, slots: { slot3: slot } }, async update(data) { slot.value = Object.values(data)[0]; } };
+        Object.defineProperty(owner, "itemTypes", { configurable: true, get: () => ({ spellcastingEntry: [entry] }) });
+        const outsider = foundry.makeActor({ id: `lurkslot${tag}`, name: "Lurker", owners: [] });
+        foundry.place(outsider, 400, 0);
+        const write = card.update.bind(card);
+        const original = owner.createEmbeddedDocuments.bind(owner);
+        owner.createEmbeddedDocuments = async () => { await outsider.applyDamage({ damage: 1 }); throw new Error("no effect"); };
+        await applyMessage(card.id, { resistType: 0 }).catch(() => null);
+        owner.createEmbeddedDocuments = original;
+        card.update = write;
+        const saved = globalThis.foundry;
+        globalThis.foundry = { ...(saved ?? {}), applications: { api: { DialogV2: { wait: async () => choice } } } };
+        try { await applyMessage(card.id, { resistType: 0 }).catch(() => null); }
+        finally { globalThis.foundry = saved; }
+        assert.equal(slot.value, points, `${start} ${choice}`);
+        assert.equal(owner.created.length, effects, `${start} ${choice}`);
+    }
+});
+
+test("Astra's third 12-22 recheck (vetoed writes): a spell slot held by a partial attempt — Apply again pays with it; Nothing landed gives it back", async () => {
+    const { activate } = await import("../scripts/activations.js");
+    const { applyMessage } = await import("../scripts/live.js");
+    for (const [start, choice, points, effects] of [[2, "again", 1, 1], [1, "again", 0, 1], [2, "none", 2, 0]]) {
+        const tag = `vetoed${start}${choice}`;
+        const owner = foundry.makeActor({ id: `robeslot${tag}`, name: "Owner", owners: ["player"] });
+        foundry.place(owner, 0, 0);
+        const item = foundry.giveItem(owner, source("Chromatic Robe"));
+        owner.system.resources.mythicPoints = { value: start, max: 3 };
+        const before = foundry.messages.length;
+        await activate(item.uuid, 0, "player");
+        await activate(item.uuid, 0, "player");
+        const card = foundry.messages.slice(before).find((message) => message.flags[MODULE_ID]?.card);
+        card.flags[MODULE_ID].card.plan.spend = { spellSlot: { rank: 3 } };
+        const slot = { value: start, max: 3 };
+        const entry = { id: "entry", name: "Test", system: { prepared: { value: "spontaneous" }, slots: { slot3: slot } }, async update(data) { slot.value = Object.values(data)[0]; } };
+        Object.defineProperty(owner, "itemTypes", { configurable: true, get: () => ({ spellcastingEntry: [entry] }) });
+        const outsider = foundry.makeActor({ id: `lurkslot${tag}`, name: "Lurker", owners: [] });
+        foundry.place(outsider, 400, 0);
+        const write = card.update.bind(card);
+        const original = owner.createEmbeddedDocuments.bind(owner);
+        owner.createEmbeddedDocuments = async () => { await outsider.applyDamage({ damage: 1 }); throw new Error("no effect"); };
+        card.update = async (patch) => ("content" in patch || !Object.keys(patch).every((key) => key.endsWith(".applying")) ? card : write(patch));
+        await applyMessage(card.id, { resistType: 0 }).catch(() => null);
+        owner.createEmbeddedDocuments = original;
+        card.update = write;
+        const saved = globalThis.foundry;
+        globalThis.foundry = { ...(saved ?? {}), applications: { api: { DialogV2: { wait: async () => choice } } } };
+        try { await applyMessage(card.id, { resistType: 0 }).catch(() => null); }
+        finally { globalThis.foundry = saved; }
+        assert.equal(slot.value, points, `${start} ${choice}`);
+        assert.equal(owner.created.length, effects, `${start} ${choice}`);
+    }
+});

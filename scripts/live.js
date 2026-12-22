@@ -78,7 +78,7 @@ import { applyFeatUseCard, postFeatUseCard } from "./feat-uses.js";
 import { applyBondCard, postBondCard } from "./bonds.js";
 import { applyFoundCard, postFoundCard } from "./found.js";
 import { tokenDistance } from "./token-distance.js";
-import { checkSpend, payRegain, refundSlot, refundSpend, reserveSlot, reserveSpend } from "./spend.js";
+import { checkSpend, payRegain, refundSlot, refundSlotReceipt, slotReceipt, refundSpend, reserveSlot, reserveSpend } from "./spend.js";
 import { placeLight } from "./placed-light.js";
 import { readProficiencyRequirement, requirementWarning } from "../src/compiler/requirement.js";
 import { gateMet } from "../src/compiler/strike-gate.js";
@@ -710,10 +710,19 @@ const freshCard = (message) => game.messages.get(message.id) ?? message;
 // (Batch 13: who was written to goes to the GMs alone — a whisper whose id the card keeps, never the names on the card. What it held — a
 // point reserved for it — is on the card as the amount only, kept spent until the GM decides. Writes are this client's during the card's
 // work, so another write in that moment counts too: that errs toward asking the GM, never toward a silent refund or a second application.)
+// (What an attempt holds, for the GMs: its points and its spell slot — Astra's third 12-22 recheck.)
+function heldWords(held) {
+    const parts = [];
+    if (held.points) parts.push(`${held.points.amount} ${escapeHTML(held.points.word)}${held.points.amount > 1 ? "s" : ""}`);
+    if (held.slot) parts.push(`rank ${Number(held.slot.rank)} spell slot`);
+    if (!parts.length) return "";
+    const many = parts.length > 1 || held.points?.amount > 1;
+    return `${escapeHTML(held.payerName ?? "Its user")}'s ${parts.join(" and ")} stay${many ? "" : "s"} spent until then — if this card can't be reopened, give ${many ? "them" : "it"} back by hand when nothing landed.`;
+}
 async function markUncertain(message, landed, held = null, attempt = null) {
     const words = landedWords(landed);
     const gms = game.users.filter((user) => user.isGM).map((user) => user.id);
-    const note = await Promise.resolve(ChatMessage.create({ whisper: gms, content: `<p><strong>${escapeHTML(stateOf(freshCard(message))?.item?.name ?? "Item")}</strong>: written to ${escapeHTML(words)} while it applied, but its card couldn't record it. Check them; press Apply to mark it applied, apply it again, or say nothing landed.${held ? ` ${escapeHTML(held.payerName ?? "Its user")}'s ${held.points.amount} ${escapeHTML(held.points.word)}${held.points.amount > 1 ? "s" : ""} stay${held.points.amount > 1 ? "" : "s"} spent until then — if this card can't be reopened, give ${held.points.amount > 1 ? "them" : "it"} back by hand when nothing landed.` : ""}</p>`, flags: { [MODULE_ID]: { uncertainOf: message.id, ...(attempt ? { attempt } : {}), landed: (landed ?? []).slice(0, 40), ...(held ? { held } : {}) } } })).catch(() => null);
+    const note = await Promise.resolve(ChatMessage.create({ whisper: gms, content: `<p><strong>${escapeHTML(stateOf(freshCard(message))?.item?.name ?? "Item")}</strong>: written to ${escapeHTML(words)} while it applied, but its card couldn't record it. Check them; press Apply to mark it applied, apply it again, or say nothing landed.${held ? ` ${heldWords(held)}` : ""}</p>`, flags: { [MODULE_ID]: { uncertainOf: message.id, ...(attempt ? { attempt } : {}), landed: (landed ?? []).slice(0, 40), ...(held ? { held } : {}) } } })).catch(() => null);
     await Promise.resolve(freshCard(message).update({ [`flags.${MODULE_ID}.${FLAG}.uncertain`]: { count: (landed ?? []).length, ...(note?.id ? { noteId: note.id } : {}), ...(held ? { held } : {}) }, ...(held ? { [`flags.${MODULE_ID}.${FLAG}.spent`]: true } : {}) })).catch(() => null);
 }
 // (Batch 15: the GMs' record of a partial attempt — the card's link to it, or, the card's write lost, the record naming that card and that very
@@ -755,7 +764,7 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
         heldBefore = now.uncertain?.held ?? note?.flags?.[MODULE_ID]?.held ?? null;
         noteBefore = note;
         const costs = spendOf(now, choices);
-        const unknownPayment = Boolean(costs && !costs.spellSlot && !now.spent && !heldBefore);
+        const unknownPayment = Boolean(costs && !now.spent && !heldBefore);
         let choice = await retryChoice(now, note, unknownPayment);
         if (unknownPayment && choice === "again") choice = null;
         // (Batch 17: the GM's "already paid" remembered on the card — a later retry neither asks again nor charges.)
@@ -779,7 +788,11 @@ const applyByKind = (message, state, choices, requester = game.user) => queueOn(
             if (after?.applying || after?.uncertain) throw new Error("its card couldn't be reopened; nothing changed — try again.");
             await settleNote(note);
             if (!held && unknownPayment) ui.notifications?.warn?.(`${now.item?.name ?? "Item"}: reopened. No record says whether its cost was spent — give it back by hand if it was.`);
-            if (held) await queueOn(payerJobs, held.payer, async () => refundSpend(await fromUuid(held.payer).catch(() => null), held.points, now.item?.name ?? "The item", held.payerName ?? null));
+            if (held) await queueOn(payerJobs, held.payer, async () => {
+                const payer = await fromUuid(held.payer).catch(() => null);
+                if (held.slot) await refundSlotReceipt(payer, held.slot, now.item?.name ?? "The item");
+                if (held.points) await refundSpend(payer, held.points, now.item?.name ?? "The item", held.payerName ?? null);
+            });
             return null;
         }
         if (choice !== "again") throw new Error("Applying it failed partway before; the GM checks what landed and applies it again if needed.");
@@ -834,12 +847,13 @@ const applyPaid = async (message, state, choices, context = null) => {
     let points;
     try { points = spend ? await reserveSpend(payer, spend, name) : null; } catch (error) { await refundSlot(payer, slot, name); throw error; }
     // (Batch 14: what was reserved, held on the attempt from the moment it's taken — whatever way the card's work then ends.)
-    if (points && context) context.held = { payer: payer.uuid, payerName: payer.name, points };
+    // (Astra's third 12-22 recheck: a spell slot too — its receipt, plain data, on the attempt and so on both recovery records.)
+    if ((points || slot) && context) context.held = { payer: payer.uuid, payerName: payer.name, points: points ?? null, ...(slot ? { slot: slotReceipt(slot) } : {}) };
     const before = JSON.stringify(stateOf(message));
     const landedBefore = context?.landed?.length ?? 0;
     const landedNow = () => (context?.landed?.length ?? 0) > landedBefore;
     // (Nothing landed: the reserved point back, the attempt holding none — one path for a throw and a quiet return.)
-    const giveBack = async () => { await refundSlot(payer, slot, name); if (!points) return; await refundSpend(payer, points, name); if (context) context.held = null; };
+    const giveBack = async () => { await refundSlot(payer, slot, name); if (points) await refundSpend(payer, points, name); if (context) context.held = null; };
     let done;
     try { done = await watched(context, () => APPLY[state.kind](message, choices)); }
     catch (error) {
