@@ -83,3 +83,21 @@ test("Astra's 12-22 recheck 4: a spell slot paid for a zone called off is given 
     await settle();
     assert.equal(entry.system.slots.slot3.value, 1, "placed: spent");
 });
+
+// (Astra's 12-22 second recheck, its boundary probes: two items at once on one payer's two slots; a debit that lands then throws; a prepared
+// spell replaced in its place before a cancel.)
+for (const mode of ["concurrent", "late", "swap", "cancel"]) test(`Astra's second recheck, slots: ${mode}`, async () => {
+    const foundry = await fakeFoundry();
+    const actor = payer(foundry, `rr5-${mode}`);
+    const slot = { value: 2, max: 3, prepared: [{ id: "a", expended: false }] };
+    const entry = { name: "test", system: { prepared: { value: mode === "swap" ? "prepared" : "spontaneous" }, slots: { slot3: slot } }, async update(data) { await new Promise((resolve) => setTimeout(resolve, 10)); for (const [key, value] of Object.entries(data)) slot[key.split(".").pop()] = value; if (mode === "late") throw new Error("after write"); } };
+    Object.defineProperty(actor, "itemTypes", { configurable: true, get: () => ({ spellcastingEntry: [entry] }) });
+    let calls = 0, index = 0, error = null;
+    const go = () => postCardFor({ plan: placed({ spend: { spellSlot: { rank: 3 } } }), used: { data: { ...plainUsed.data, uuid: `Item.charm${++index}` } }, actor, token: null });
+    await withLive(foundry, "startZone", async () => { calls++; if (mode === "swap") slot.prepared[0] = { id: "b", expended: true }; return mode === "concurrent" ? { regions: [{}] } : null; }, () => (mode === "concurrent" ? Promise.all([go(), go()]) : go())).catch((thrown) => { error = thrown; });
+    await settle();
+    if (mode === "concurrent") assert.deepEqual([calls, slot.value], [2, 0], "each paid from its own slot");
+    if (mode === "late") { assert.match(String(error?.message), /couldn't be spent/); assert.deepEqual([calls, slot.value], [0, 2], "the landed debit given back"); }
+    if (mode === "swap") assert.deepEqual([calls, slot.prepared], [1, [{ id: "b", expended: true }]], "the other spell not readied");
+    if (mode === "cancel") assert.deepEqual([calls, slot.value], [1, 2]);
+});

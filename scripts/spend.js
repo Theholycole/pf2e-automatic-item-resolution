@@ -4,6 +4,7 @@
 
 import { poolAfter } from "../src/live/focus-card.js";
 import { MODULE_ID } from "./foundry.js";
+import { serially } from "./serial.js";
 
 export const HERO_FOR_MYTHIC = "heroPointsForMythic";
 
@@ -93,64 +94,103 @@ export async function paySpend(actor, spend, itemName) {
 }
 
 // (Astra's 12-22 recheck 4: a spell slot taken before a zone or creature is placed, read back, and given back as the points are when nothing
-// comes of it.) → { entry, rank, at } or null when it costs no slot.
-export async function reserveSlot(actor, spend, itemName) {
-    if (!spend?.spellSlot) return null;
+// comes of it.) (Its second recheck: every payer's writes one at a time, across items — two uses at once can't both read the same slots —;
+// a write that throws read back all the same, a debit that landed given back as the route is abandoned; the prepared spell's own id kept, so
+// a refund never readies a different spell put in its place.) → { entry, rank, at, spellId } or null when it costs no slot.
+const payerKey = (actor) => `payer:${actor?.uuid ?? actor?.id ?? "none"}`;
+const gmIds = () => (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
+export function reserveSlot(actor, spend, itemName) {
+    if (!spend?.spellSlot) return Promise.resolve(null);
+    return serially(payerKey(actor), () => reserveSlotNow(actor, spend, itemName));
+}
+async function reserveSlotNow(actor, spend, itemName) {
     const found = actor ? slotOf(actor, spend.spellSlot) : null;
     if (!found) throw new Error(`${itemName}: ${actor?.name ?? "its user"} has no ${slotWords(spend.spellSlot).replace(/^a /, "")} left.`);
     const path = `system.slots.slot${found.rank}`;
     const read = () => found.entry.system.slots[`slot${found.rank}`];
     const slot = read();
     const before = found.at === null ? Number(slot.value) : null;
-    if (found.at === null) await found.entry.update({ [`${path}.value`]: Math.max(0, before - 1) });
-    else {
-        const prepared = structuredClone(slot.prepared);
-        prepared[found.at] = { ...prepared[found.at], expended: true };
-        await found.entry.update({ [`${path}.prepared`]: prepared });
+    const spellId = found.at === null ? null : slot.prepared[found.at]?.id ?? null;
+    let threw = null;
+    try {
+        if (found.at === null) await found.entry.update({ [`${path}.value`]: Math.max(0, before - 1) });
+        else {
+            const prepared = structuredClone(slot.prepared);
+            prepared[found.at] = { ...prepared[found.at], expended: true };
+            await found.entry.update({ [`${path}.prepared`]: prepared });
+        }
+    } catch (error) { threw = error; }
+    const landed = found.at === null ? Number(read().value) === before - 1 : Boolean(read().prepared?.[found.at]?.expended) && read().prepared?.[found.at]?.id === spellId;
+    const held = { ...found, spellId };
+    if (threw || !landed) {
+        // (Abandoned: a debit that landed anyway given back.)
+        if (landed) await refundSlotNow(actor, held, itemName);
+        throw new Error(`${itemName}: ${actor.name}'s spell slot couldn't be spent, so it isn't applied.`);
     }
-    const landed = found.at === null ? Number(read().value) === before - 1 : Boolean(read().prepared?.[found.at]?.expended);
-    if (!landed) throw new Error(`${itemName}: ${actor.name}'s spell slot couldn't be spent, so it isn't applied.`);
     await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends a rank ${found.rank} spell slot (${escape(found.entry.name)}).</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
-    return found;
+    return held;
 }
-export async function refundSlot(actor, found, itemName) {
-    if (!found) return true;
+export function refundSlot(actor, found, itemName) {
+    if (!found) return Promise.resolve(true);
+    return serially(payerKey(actor), () => refundSlotNow(actor, found, itemName));
+}
+async function refundSlotNow(actor, found, itemName) {
     const path = `system.slots.slot${found.rank}`;
     const read = () => found.entry.system.slots[`slot${found.rank}`];
     const slot = read();
-    let back = false;
-    if (found.at === null) {
-        const now = Number(slot.value);
-        const give = Number.isFinite(Number(slot.max)) ? Math.min(now + 1, Number(slot.max)) : now + 1;
-        await Promise.resolve(found.entry.update({ [`${path}.value`]: give })).catch(() => null);
-        back = Number(read().value) === give;
-    } else {
+    const who = escape(actor?.name ?? "its user");
+    const tell = (line, quiet) => ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${line}.</p>`, speaker: ChatMessage.getSpeaker({ actor }), ...(quiet ? {} : { whisper: gmIds() }) }).catch(() => null);
+    if (found.at !== null) {
+        // (Another spell in that place now, or this one readied again meanwhile: left alone, the GM told.)
+        const now = slot.prepared?.[found.at];
+        if (!now || now.id !== found.spellId || !now.expended) {
+            await tell(`it didn't apply, but the rank ${found.rank} spell ${who} expended for it isn't in its place as it was, so nothing was readied: the GM restores the right spell by hand`, false);
+            return false;
+        }
         const prepared = structuredClone(slot.prepared);
         prepared[found.at] = { ...prepared[found.at], expended: false };
         await Promise.resolve(found.entry.update({ [`${path}.prepared`]: prepared })).catch(() => null);
-        back = read().prepared?.[found.at]?.expended === false;
+        const back = read().prepared?.[found.at]?.id === found.spellId && read().prepared?.[found.at]?.expended === false;
+        await tell(back ? `the rank ${found.rank} spell ${who} expended is readied again — it didn't apply` : `it didn't apply, but ${who}'s rank ${found.rank} spell couldn't be readied again: the GM restores it by hand`, back);
+        return back;
     }
-    const gms = (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
-    await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${back ? `the rank ${found.rank} spell slot ${escape(actor?.name ?? "its user")} spent is given back — it didn't apply` : `it didn't apply, but ${escape(actor?.name ?? "its user")}'s rank ${found.rank} spell slot couldn't be given back: the GM restores it by hand`}.</p>`, speaker: ChatMessage.getSpeaker({ actor }), ...(back ? {} : { whisper: gms }) }).catch(() => null);
+    const now = Number(slot.value);
+    const give = Number.isFinite(Number(slot.max)) ? Math.min(now + 1, Number(slot.max)) : now + 1;
+    if (give === now) { await tell(`it didn't apply, but ${who}'s rank ${found.rank} slots are already full, so none is given back`, false); return true; }
+    await Promise.resolve(found.entry.update({ [`${path}.value`]: give })).catch(() => null);
+    const back = Number(read().value) === give;
+    await tell(back ? `the rank ${found.rank} spell slot ${who} spent is given back — it didn't apply` : `it didn't apply, but ${who}'s rank ${found.rank} spell slot couldn't be given back: the GM restores it by hand`, back);
     return back;
 }
 
 // (2026-12-20, Astra's full Item review 7: a point cost taken before the card applies and read back — refused if it didn't land —, given back
 // if the card then does nothing.) → { amount, key, word } or null when it costs no points.
-export async function reserveSpend(actor, spend, itemName) {
+export function reserveSpend(actor, spend, itemName) {
+    return serially(payerKey(actor), () => reserveSpendNow(actor, spend, itemName));
+}
+async function reserveSpendNow(actor, spend, itemName) {
     const amount = amountOf(spend);
     if (!amount || !actor) return null;
     const { key, word } = costResource();
     const had = pointsOf(actor, key);
     if (had < amount) throw new Error(`${itemName}: ${actor.name} has no ${word} to spend.`);
-    await actor.update({ [`system.resources.${key}.value`]: had - amount });
-    if (pointsOf(actor, key) !== had - amount) throw new Error(`${itemName}: ${actor.name}'s ${word} couldn't be spent, so it isn't applied.`);
+    // (A write that throws read back all the same: one that landed given back, as the use is abandoned.)
+    const threw = await Promise.resolve(actor.update({ [`system.resources.${key}.value`]: had - amount })).then(() => null, (error) => error);
+    const landed = pointsOf(actor, key) === had - amount;
+    if (threw || !landed) {
+        if (landed) await refundSpendNow(actor, { amount, key, word }, itemName);
+        throw new Error(`${itemName}: ${actor.name}'s ${word} couldn't be spent, so it isn't applied.`);
+    }
     await ChatMessage.create({ content: `<p><strong>${escape(itemName)}</strong>: ${escape(actor.name)} spends ${amount} ${word}${amount > 1 ? "s" : ""} (${had - amount} left).</p>`, speaker: ChatMessage.getSpeaker({ actor }) }).catch(() => null);
     return { amount, key, word };
 }
 // (Batch 14: no more than the resource's maximum; a payer gone, a write refused or no room — the GMs told what's owed. → true when it's
 // settled — all given back, or as much as the maximum holds —; false when some is still owed (no payer, a refused write).)
-export async function refundSpend(actor, points, itemName, payerName = null) {
+export function refundSpend(actor, points, itemName, payerName = null) {
+    if (!points) return Promise.resolve(true);
+    return serially(payerKey(actor), () => refundSpendNow(actor, points, itemName, payerName));
+}
+async function refundSpendNow(actor, points, itemName, payerName = null) {
     if (!points) return true;
     const gms = (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
     const plural = (n) => `${n} ${points.word}${n > 1 ? "s" : ""}`;
