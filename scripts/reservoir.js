@@ -7,6 +7,7 @@ import { compileItem } from "../src/compiler/index.js";
 import { isInjuryPoison } from "../src/live/poison-card.js";
 import { RESERVOIR, createReservoirCard, fillable, reservoirCardHTML } from "../src/live/reservoir.js";
 import { ABILITY_ID, FLAG, MODULE_ID, SOCKET, entryOf, isActiveGM, mayApply, stateOf } from "./foundry.js";
+import { oncePerItem } from "./serial.js";
 
 const poisonsOf = (actor) => (actor?.itemTypes?.consumable ?? []).filter((item) => (item.system?.traits?.value ?? []).includes("injury") && (item.system?.traits?.value ?? []).includes("poison")).map((item) => ({ id: item.id, name: item.name, quantity: Number(item.system?.quantity) || 1 }));
 
@@ -16,7 +17,9 @@ export async function postReservoirCard({ message, plan, used, actor, token }) {
     return ChatMessage.create({ content: reservoirCardHTML(state, { canApply: true }), speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: state } } });
 }
 
-export async function applyReservoir(message, { action, pick = 0, targets = [] } = {}) {
+export const applyReservoir = (message, choices = {}) => oncePerItem(message, stateOf(message), () => useReservoir(message, choices));
+
+async function useReservoir(message, { action, pick = 0, targets = [] } = {}) {
     const state = stateOf(message);
     if (!state || state.kind !== "reservoir" || state.status !== "open") return null;
     const weapon = state.item.uuid ? await fromUuid(state.item.uuid).catch(() => null) : null;

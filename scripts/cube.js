@@ -7,6 +7,7 @@ import { distanceFeet } from "../../pf2e-resolution-core/src/model/grid.js";
 import { createInertCard, inertCardHTML, namedInert, structureCardHTML } from "../src/live/cube.js";
 import { placedRecord } from "../src/live/structure-card.js";
 import { ABILITY_ID, FLAG, MODULE_ID, SOCKET, entryOf, isActiveGM, mayApply, stateOf } from "./foundry.js";
+import { oncePerItem } from "./serial.js";
 
 const ENV_ID = "pf2e-automatic-environment-resolution";
 export const INERT = "inert";
@@ -52,7 +53,9 @@ export async function postInertCard({ message, plan, used, actor, token }) {
 }
 
 // The one picked made inert: flagged, its Effects (their origin it) and its zones (the ability module's, made from it) gone.
-export async function applyInert(message, { pick = 0 } = {}) {
+export const applyInert = (message, choices = {}) => oncePerItem(message, stateOf(message), () => makeInert(message, choices));
+
+async function makeInert(message, { pick = 0 } = {}) {
     const state = stateOf(message);
     if (!state || state.kind !== "inert" || state.status !== "open") return null;
     const entry = state.candidates[Number(pick)] ?? state.candidates[0];

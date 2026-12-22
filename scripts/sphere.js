@@ -11,6 +11,7 @@ import { createSphereCard, degreeName, degreeWords, sphereCardHTML, sphereDC, sp
 import { squaresAlong } from "../src/live/teleport-card.js";
 import { FLAG, MODULE_ID, SOCKET, entryOf, isActiveGM, mayApply, spaceOf, stateOf } from "./foundry.js";
 import { pickTeleportSpace } from "./teleport.js";
+import { oncePerItem } from "./serial.js";
 
 const CONTROL = "sphereControl";
 const ANNIHILATED = "annihilated";
@@ -114,7 +115,9 @@ async function moveSphere(sphere, end, spaces, plan) {
 }
 
 // A button pressed (on the active GM's client): { action: "roll" | "move", skill, destination } → the card updated.
-export async function applySphere(message, { action, skill = 0, destination = null } = {}) {
+export const applySphere = (message, choices = {}) => oncePerItem(message, stateOf(message), () => commandSphere(message, choices));
+
+async function commandSphere(message, { action, skill = 0, destination = null } = {}) {
     const state = stateOf(message);
     if (!state || state.kind !== "sphere" || state.status !== "open") return null;
     const plan = state.plan;

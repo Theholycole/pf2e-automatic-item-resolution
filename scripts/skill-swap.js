@@ -3,6 +3,7 @@
 
 import { SKILLS, createSwapCard, swapCardHTML, swapRules, swapWords } from "../src/live/skill-swap.js";
 import { FLAG, MODULE_ID, SOCKET, entryOf, isActiveGM, mayApply, startInitiative, stateOf } from "./foundry.js";
+import { oncePerItem } from "./serial.js";
 
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 
@@ -11,7 +12,9 @@ export async function postSwapCard({ message, plan, used, actor, token }) {
     return ChatMessage.create({ content: swapCardHTML(state, { canApply: true }), speaker: message?.speaker ?? ChatMessage.getSpeaker({ actor }), flags: { [MODULE_ID]: { [FLAG]: state } } });
 }
 
-export async function applySwap(message, { first = 0, second = 1 } = {}) {
+export const applySwap = (message, choices = {}) => oncePerItem(message, stateOf(message), () => swapSkills(message, choices));
+
+async function swapSkills(message, { first = 0, second = 1 } = {}) {
     const state = stateOf(message);
     if (!state || state.kind !== "skill-swap" || state.status !== "open") return null;
     const [a, b] = [SKILLS[Number(first)], SKILLS[Number(second)]];

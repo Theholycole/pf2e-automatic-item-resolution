@@ -30,3 +30,8 @@ export function queueOn(jobs, key, work) {
     run.finally(() => { if (jobs.get(key) === run) jobs.delete(key); }).catch(() => {});
     return run;
 }
+
+// (Second suite review, 12-21: a GM and a player pressing one soul card together released its soul twice.) The special cards' presses, on the
+// active GM's client: one at a time for each item — every card of it reads and writes the same record —, so the next finds the card applied.
+const ITEM_CARDS = new Map();
+export const oncePerItem = (message, state, work) => queueOn(ITEM_CARDS, state?.item?.uuid ?? message.id, work);
