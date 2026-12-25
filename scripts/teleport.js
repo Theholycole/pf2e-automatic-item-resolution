@@ -178,10 +178,12 @@ export async function applyTeleportCard(message, { destination = null, targets =
     if (teleport.line) {
         const struck = [token, ...creaturesOnLine(token, start, at)];
         const DamageRoll = damageRollClass();
+        // (One transit: a stand and its user on the same line take it once.)
+        const effectUse = `teleport:${message.id}:${Date.now()}`;
         for (const other of struck) {
             const actor = other.actor;
             if (!actor) continue;
-            await actor.applyDamage({ damage: await new DamageRoll(`${teleport.line.formula}[${teleport.line.type}]`).evaluate(), token: other });
+            await actor.applyDamage({ damage: await new DamageRoll(`${teleport.line.formula}[${teleport.line.type}]`).evaluate(), token: other, effectUse });
         }
         results.push(`${teleport.line.formula} ${teleport.line.type} damage to ${struck.map((other) => other.name).join(", ")}.`);
     }
