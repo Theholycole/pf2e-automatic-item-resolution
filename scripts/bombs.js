@@ -103,6 +103,8 @@ async function cardForSplash(message, context, weapon, { claims = null } = {}) {
 async function postBombCard(message, state, { hidden = false } = {}) {
     const gms = (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
     if (hidden) state.gmOnly = true;
+    // (The throw's own damage roll, as the Stand module knows it: a stand and its user, one hit and one splashed, take it once.)
+    state.effectUse = message.rolls?.flatMap((roll) => roll?.instances ?? []).map((part) => part.options?.standHit).find(Boolean) ?? `bomb:${message.id}`;
     const card = await ChatMessage.create({ content: bombCardHTML(state, { canApply: true }), speaker: message.speaker, ...(hidden ? { whisper: gms } : {}), flags: { [MODULE_ID]: { [FLAG]: state } } });
     if (hidden && card) {
         const owners = (game.users?.filter?.((user) => !user.isGM && message.actor?.testUserPermission?.(user, "OWNER")) ?? []).map((user) => user.id);
@@ -172,10 +174,10 @@ export async function applyBombCard(message, { included = null } = {}) {
         // (2026-12-20, Astra's batch 12 review: each creature's own result — one that failed is said to have failed, for the GM to apply by
         // hand, never also to have taken it; the others' stay recorded, so the card isn't applied twice.)
         const failed = [];
-        for (const part of state.splash) {
+        for (const [index, part] of state.splash.entries()) {
             try {
                 const roll = await new DamageRoll(`(${part.total}[splash])[${part.type}]`).evaluate();
-                await actor.applyDamage({ damage: roll, token: token ?? undefined });
+                await actor.applyDamage({ damage: roll, token: token ?? undefined, ...(state.effectUse ? { effectUse: index ? `${state.effectUse}:${index}` : state.effectUse } : {}) });
             } catch (error) {
                 failed.push(`${part.total} ${part.type}`);
                 lines.push(`Couldn't splash ${entry.name} (${error.message}): apply ${part.total} ${part.type} by hand`);

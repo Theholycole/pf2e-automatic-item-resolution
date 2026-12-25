@@ -13,5 +13,5 @@
 }
 .air-activations .air-activate:hover {
     opacity: 1;
-    text-shadow: 0 0 6px var(--color-shadow-primary, #ff6400);
+    text-shadow: 0 0 6px var(--color-shadow-primary);
 }

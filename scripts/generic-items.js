@@ -90,7 +90,7 @@ function addSheetButton(item, root) {
     if (!what) return;
     const box = document.createElement("div");
     box.className = "air-generic-pick";
-    box.style.cssText = "display:flex;gap:0.5em;align-items:center;margin:0.25em 0.5em;padding:0.25em 0.5em;border:1px solid var(--color-border-highlight, #ff6400);border-radius:4px";
+    box.style.cssText = "display:flex;gap:0.5em;align-items:center;margin:0.25em 0.5em;padding:0.25em 0.5em;border:1px solid var(--color-border);border-radius:4px";
     box.innerHTML = what === "spellgun"
         ? `<span style="flex:1">This spellgun holds no spell yet.</span><button type="button">Load a spell</button>`
         : `<span style="flex:1">This gun staff isn't merged yet.</span><button type="button">Pick its firearm and staff</button>`;

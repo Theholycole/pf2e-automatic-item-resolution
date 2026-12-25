@@ -1785,11 +1785,11 @@ async function applyToRecipient(state, { core, others = [], reduce = [] }) {
         lines.push(`${state.user.name}: ${installedText(installed, entry)}`);
         if (installed.damage && entry.splash > 0) {
             const DamageRoll = damageRollClass();
-            const around = user.token ? creaturesNear(user.token, installed.damage.radius) : [];
+            const around = user.token ? creaturesNear(user.token, installed.damage.radius) : [], effectUse = `item:${state.item.uuid ?? state.item.name}:${Date.now()}`;
             for (const other of around) {
                 const { token, actor } = await creatureOf(other);
                 if (!actor) continue;
-                await actor.applyDamage({ damage: await new DamageRoll(`${entry.splash}[${installed.damage.type}]`).evaluate(), token: token ?? undefined });
+                await actor.applyDamage({ damage: await new DamageRoll(`${entry.splash}[${installed.damage.type}]`).evaluate(), token: token ?? undefined, effectUse });
             }
             lines.push(around.length ? `${entry.splash} ${installed.damage.type} damage to ${around.map((other) => other.name).join(", ")}` : `no other creature within ${installed.damage.radius} feet`);
         }
